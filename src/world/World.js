@@ -1,0 +1,474 @@
+// Construye y anima un nivel completo a partir de su definición + tema.
+import * as THREE from 'three';
+import * as T from '../render/textures.js';
+import { cloneSet } from '../render/textures.js';
+import { getTheme } from './themes.js';
+import { M, box, cyl, sphere, sign, palm, batchStatic, neonText, pipeRun } from './props.js';
+import { MoundPile, ClothPhysics, MiniPiles } from '../render/GarmentField.js';
+import { WasherModel, DryerModel, SorterModel, FoldTableModel, RackModel, DetergentShelfModel, CartModel, FloorPiles, makeStyle } from './machines.js';
+import { NavGrid, RobotView } from './robots.js';
+import { storageRacks, footprintAABB } from '../sim/levels.js';
+import { KINDS } from '../sim/garments.js';
+
+const PI = Math.PI;
+export const DOOR_W = 10;
+export const DOOR_H = 8.5;
+export const KIND_NAMES = Object.fromEntries(Object.entries(KINDS).map(([k, v]) => [k, v.name.toLowerCase()]));
+
+export class World {
+  constructor({ renderer, level, sim, quality, fx }) {
+    this.r = renderer; this.level = level; this.sim = sim; this.q = quality; this.fx = fx;
+    this.theme = getTheme(level.theme);
+    this.W = level.size[0]; this.D = level.size[1]; this.H = level.height;
+    this.group = new THREE.Group(); this.group.name = 'level';
+    this.staticGroup = new THREE.Group(); this.staticGroup.name = 'static';
+    this.group.add(this.staticGroup);
+    this.colliders = [];
+    this.animated = [];
+    this.fireSources = [];
+    this.pointLights = [];
+    this.interactables = [];
+    this.time = 0;
+    this.doorOpen = 0; this.doorTarget = 0;
+    this.build();
+  }
+
+  // ------------------------------------------------------------ construcción
+  build() {
+    const { W, D, H, level, theme } = this;
+    const scene = this.r.scene;
+    scene.add(this.group);
+    // cielo / fondo / niebla
+    scene.background = new THREE.Color(theme.bg);
+    scene.fog = new THREE.Fog(theme.fog[0], theme.fog[1], theme.fog[2]);
+    this.r.renderer.toneMappingExposure = theme.exposure;
+    this.r.setBloom(theme.bloom[0], theme.bloom[1]);
+    this._sky();
+    this._lights();
+    this._shell();
+    this._exterior();
+    // contexto compartido para decoración y máquinas
+    const ctx = this.ctx = {
+      group: this.staticGroup, W, D, H, level, sim: this.sim, fx: this.fx, animated: this.animated, fireSources: this.fireSources,
+      mix: level.mix, minis: null,
+      lights: { point: (c, i, pos, dist) => this._pointLights(c, i, pos, dist) },
+      solid: (x, z, hx, hz) => this.colliders.push({ minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz, maxY: 3, kind: 'decor' }),
+      solidBox: (x, z, hx, hz) => this.colliders.push({ minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz, maxY: 0.5, kind: 'decor' }),
+    };
+    theme.decor(ctx);
+    // ropa: montón principal, mini-montones y física
+    this.minis = new MiniPiles(this.q.mini);
+    this.group.add(this.minis.mesh);
+    const pile = level.pile;
+    this.mound = new MoundPile({ x: pile.x, z: pile.z, r: pile.r, mix: level.mix, maxInstances: this.q.mound, castShadow: this.r.qualityName === 'high', seed: level.id, baseCount: level.startClothes });
+    this.mound.setCount(this.sim.pile);
+    this.mound.f = this.mound.targetF;
+    this.group.add(this.mound.group);
+    this.physics = new ClothPhysics({
+      maxBodies: this.q.physics, maxLoose: this.q.loose,
+      bounds: { minX: -W / 2 + 0.3, maxX: W / 2 - 0.3, minZ: -D / 2 + 0.3, maxZ: D / 2 - 0.3, maxY: H - 0.3, openNorth: (x) => this.doorOpen > 0.5 && Math.abs(x - level.dockX) < DOOR_W / 2 },
+      heightAt: (x, z) => this._physHeight(x, z),
+    });
+    this.group.add(this.physics.mesh);
+    // máquinas
+    ctx.minis = this.minis;
+    ctx.waterColor = level.theme === 'volcan' ? '#ff8a3a' : level.theme === 'neon' ? '#3affd9' : '#3fa4ff';
+    ctx.onMachineAppear = (m) => this._machineAppear(m);
+    const machineGroup = new THREE.Group(); this.group.add(machineGroup);
+    const mctx = { ...ctx, group: machineGroup };
+    this.style = makeStyle(theme);
+    this.washers = this.sim.washers.map((w, i) => new WasherModel(mctx, w, this.style, i));
+    this.dryers = this.sim.dryers.map((d, i) => new DryerModel(mctx, d, this.style, i));
+    this.sorter = new SorterModel(mctx, level.sorting, this.style);
+    this.folds = this.sim.folds.map((f, i) => new FoldTableModel(mctx, f, this.style, i));
+    const racks = storageRacks(level.storage);
+    this.racks = racks.map((p, i) => new RackModel(mctx, p, i, racks.length));
+    this.detergents = level.detergent.map((p, i) => new DetergentShelfModel(mctx, p, i));
+    this.carts = this.sim.carts.map((c, i) => new CartModel(mctx, c, i, this.style));
+    this.floorPiles = new FloorPiles(mctx);
+    this.robotViews = new Map();
+    // colisiones de estaciones
+    const pad = 0.05;
+    this.sim.washers.forEach((w) => this.colliders.push({ ...footprintAABB('washer', w.x, w.z, w.rot, pad), maxY: 2.9, kind: 'washer', ref: w, activeOnly: true }));
+    this.sim.dryers.forEach((d) => this.colliders.push({ ...footprintAABB('dryer', d.x, d.z, d.rot, pad), maxY: 2.9, kind: 'dryer', ref: d, activeOnly: true }));
+    this.sim.folds.forEach((f) => this.colliders.push({ ...footprintAABB('fold', f.x, f.z, f.rot, pad), maxY: 1.0, kind: 'fold' }));
+    this.colliders.push({ ...footprintAABB('sorting', level.sorting.x, level.sorting.z, level.sorting.rot, -0.1), maxY: 1.2, kind: 'sorter' });
+    racks.forEach((p) => this.colliders.push({ ...footprintAABB('rack', p.x, p.z, p.rot, 0), maxY: 3.7, kind: 'rack' }));
+    level.detergent.forEach((p) => this.colliders.push({ ...footprintAABB('detergent', p.x, p.z, p.rot, 0), maxY: 2.3, kind: 'detergent' }));
+    // navegación para robots
+    this.nav = new NavGrid(W, D, 0.5);
+    for (const c of this.colliders) if (c.kind !== 'wall') this.nav.blockRect(c.minX, c.minZ, c.maxX, c.maxZ, 0.45);
+    this.nav.blockRect(pile.x - pile.r * 0.75, pile.z - pile.r * 0.75, pile.x + pile.r * 0.75, pile.z + pile.r * 0.75, 0);
+    for (const p of [...this.sim.washers.map((w) => w.access), ...this.sim.dryers.map((d) => d.access), ...this.sim.folds.map((f) => f.access), this.sim.sorterAccess, ...this.sim.storageAccess, this.sim.pileAccess, level.robotDock]) this.nav.unblockCircle(p.x, p.z, 0.6);
+    this.sim.nav = { path: (a, b) => this.nav.path(a, b) };
+    // interactuables
+    this._registerInteractables();
+    // fusionar decoración estática
+    const stats = batchStatic(this.staticGroup);
+    this.batchStats = stats;
+    this.lastRobotSync = 0;
+  }
+
+  _sky() {
+    const t = this.theme;
+    const top = new THREE.Color(t.bg).multiplyScalar(0.8);
+    const bottom = new THREE.Color(t.fog[0]);
+    const geo = new THREE.SphereGeometry(450, 32, 16);
+    const m = new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false, fog: false,
+      uniforms: { top: { value: top }, bottom: { value: bottom }, horizon: { value: new THREE.Color(t.bg) } },
+      vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+      fragmentShader: 'uniform vec3 top; uniform vec3 bottom; uniform vec3 horizon; varying vec3 vP; void main(){ float h = vP.y; vec3 c = h > 0.0 ? mix(horizon, top, pow(h, 0.6)) : mix(horizon, bottom, pow(-h, 0.4)); gl_FragColor = vec4(c, 1.0); #include <colorspace_fragment> }',
+    });
+    this.sky = new THREE.Mesh(geo, m);
+    this.sky.renderOrder = -10;
+    this.group.add(this.sky);
+  }
+
+  _lights() {
+    const t = this.theme;
+    const hemi = new THREE.HemisphereLight(t.hemi[0], t.hemi[1], t.hemi[2]);
+    this.group.add(hemi);
+    const sun = new THREE.DirectionalLight(t.sun[0], t.sun[1]);
+    sun.position.set(...t.sun[2]);
+    sun.castShadow = this.q.shadows;
+    const s = Math.max(this.W, this.D) / 2 + 4;
+    Object.assign(sun.shadow.camera, { left: -s, right: s, top: s, bottom: -s, near: 1, far: 200 });
+    sun.shadow.mapSize.set(this.q.shadowMap, this.q.shadowMap);
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.04;
+    sun.target.position.set(0, 0, 0);
+    this.group.add(sun, sun.target);
+    this.sun = sun;
+    // luz de relleno interior suave
+    const fill = new THREE.AmbientLight(t.lampColor, 0.18);
+    this.group.add(fill);
+  }
+
+  _pointLights(color, intensity, positions, distance = 30) {
+    const out = [];
+    for (const p of positions) {
+      if (this.pointLights.length >= 10) break;
+      const l = new THREE.PointLight(color, intensity * 0.35, distance * 1.4, 1.1);
+      l.position.set(...p);
+      this.group.add(l);
+      this.pointLights.push(l);
+      out.push(l);
+    }
+    return out;
+  }
+
+  _shell() {
+    const { W, D, H, theme, level } = this;
+    const fl = theme.floor();
+    const floorSet = cloneSet(fl, theme.floorRepeat * W / 50, theme.floorRepeat * D / 50);
+    const floorMat = new THREE.MeshStandardMaterial({ ...floorSet, roughness: theme.floorRough ?? 1, metalness: theme.floorMetal ?? 0 });
+    if (floorSet.emissiveMap) { floorMat.emissive = new THREE.Color('#ffffff'); floorMat.emissiveIntensity = 1.2; }
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), floorMat);
+    floor.rotation.x = -PI / 2; floor.receiveShadow = true;
+    this.group.add(floor);
+    this.floor = floor;
+    // muros (cara interior texturizada + carcasa exterior)
+    const wl = theme.wall();
+    const wallH = theme.openWalls ? 1.3 : H;
+    const mkWall = (len, x, z, ry, hgt = wallH, y0 = 0) => {
+      const set = cloneSet(wl, theme.wallRepeat * len / 50, theme.wallRepeat * hgt / 50 * 1.0);
+      const m = new THREE.MeshStandardMaterial({ ...set, roughness: 0.85 });
+      if (set.emissiveMap) { m.emissive = new THREE.Color('#ffffff'); m.emissiveIntensity = 1; }
+      const p = new THREE.Mesh(new THREE.PlaneGeometry(len, hgt), m);
+      p.position.set(x, y0 + hgt / 2, z); p.rotation.y = ry; p.receiveShadow = true;
+      this.group.add(p);
+      // carcasa exterior
+      const outer = box(len + 0.6, hgt, 0.5, M.color(theme.outer || '#3a3d44', 0.85), { cast: false });
+      outer.position.set(x - Math.sin(ry) * 0.26, y0 + hgt / 2, z - Math.cos(ry) * 0.26); outer.rotation.y = ry;
+      this.staticGroup.add(outer);
+    };
+    const dl = level.dockX - DOOR_W / 2, dr = level.dockX + DOOR_W / 2;
+    // norte (con hueco del muelle)
+    mkWall(dl + W / 2, (-W / 2 + dl) / 2, -D / 2, 0);
+    mkWall(W / 2 - dr, (dr + W / 2) / 2, -D / 2, 0);
+    if (!theme.openWalls) mkWall(DOOR_W, level.dockX, -D / 2, 0, H - DOOR_H, DOOR_H);
+    mkWall(W, 0, D / 2, PI);
+    mkWall(D, -W / 2, 0, PI / 2);
+    mkWall(D, W / 2, 0, -PI / 2);
+    if (theme.openWalls) {
+      // muros bajos + columnas de madera y tejado de paja
+      for (let x = -W / 2; x <= W / 2; x += 8) for (const z of [-D / 2, D / 2]) if (Math.abs(x - level.dockX) > DOOR_W / 2) this.staticGroup.add(box(0.5, H, 0.5, M.woodDark(), { x, y: H / 2, z }));
+      for (let z = -D / 2; z <= D / 2; z += 8) for (const x of [-W / 2, W / 2]) this.staticGroup.add(box(0.5, H, 0.5, M.woodDark(), { x, y: H / 2, z }));
+      const beam = box(DOOR_W + 1, 0.6, 0.6, M.woodDark(), { x: level.dockX, y: DOOR_H + 0.3, z: -D / 2 }); this.staticGroup.add(beam);
+    }
+    // zócalo
+    const trim = M.color(theme.trim, 0.5, 0.2);
+    for (const [len, x, z, ry] of [[W, 0, D / 2 - 0.06, 0], [D, -W / 2 + 0.06, 0, PI / 2], [D, W / 2 - 0.06, 0, PI / 2]]) this.staticGroup.add(box(len, 0.25, 0.1, trim, { x, y: 0.125, z, ry, cast: false }));
+    // techo
+    const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({ color: theme.ceiling, roughness: 0.9, side: THREE.DoubleSide }));
+    ceil.rotation.x = PI / 2; ceil.position.y = H; this.group.add(ceil);
+    const roof = box(W + 1.2, 0.4, D + 1.2, M.color('#2a2c31', 0.9), { y: H + 0.2, cast: false });
+    this.staticGroup.add(roof);
+    // muros como colisiones (con hueco de la puerta cerrado por barrera)
+    const t = 0.5;
+    this.colliders.push({ minX: -W / 2 - t, maxX: W / 2 + t, minZ: D / 2, maxZ: D / 2 + t, maxY: 99, kind: 'wall' });
+    this.colliders.push({ minX: -W / 2 - t, maxX: -W / 2, minZ: -D / 2 - t, maxZ: D / 2 + t, maxY: 99, kind: 'wall' });
+    this.colliders.push({ minX: W / 2, maxX: W / 2 + t, minZ: -D / 2 - t, maxZ: D / 2 + t, maxY: 99, kind: 'wall' });
+    this.colliders.push({ minX: -W / 2 - t, maxX: W / 2 + t, minZ: -D / 2 - t, maxZ: -D / 2, maxY: 99, kind: 'wall' });
+    // puerta enrollable del muelle
+    this._dockDoor();
+  }
+
+  _dockDoor() {
+    const { D, level, H } = this;
+    const g = new THREE.Group();
+    g.position.set(level.dockX, 0, -D / 2);
+    // marco con franjas de peligro
+    for (const s of [-1, 1]) g.add(box(0.5, DOOR_H, 0.7, M.hazard(), { x: s * (DOOR_W / 2 + 0.25), y: DOOR_H / 2 }));
+    g.add(box(DOOR_W + 1, 0.6, 0.8, M.darkSteel(), { y: DOOR_H + 0.3 }));
+    // rodillo
+    g.add(cyl(0.45, 0.45, DOOR_W, M.darkSteel(), { y: DOOR_H + 0.2, z: 0.6, rz: PI / 2 }));
+    // lamas
+    const slatCanvas = document.createElement('canvas'); slatCanvas.width = 64; slatCanvas.height = 64;
+    const sc = slatCanvas.getContext('2d'); sc.fillStyle = '#a7adb5'; sc.fillRect(0, 0, 64, 64); sc.fillStyle = '#6e747c'; for (let i = 0; i < 64; i += 8) sc.fillRect(0, i, 64, 2);
+    const st = new THREE.CanvasTexture(slatCanvas); st.wrapS = st.wrapT = THREE.RepeatWrapping; st.repeat.set(4, 12); st.colorSpace = THREE.SRGBColorSpace;
+    this.doorMat = new THREE.MeshStandardMaterial({ map: st, metalness: 0.6, roughness: 0.45 });
+    this.door = new THREE.Mesh(new THREE.BoxGeometry(DOOR_W, DOOR_H, 0.12), this.doorMat);
+    this.door.position.y = DOOR_H / 2; this.door.castShadow = true;
+    g.add(this.door);
+    // balizas de alarma
+    this.beacons = [];
+    for (const s of [-1, 1]) {
+      const bm = new THREE.MeshStandardMaterial({ color: '#ff7a00', emissive: '#ff5a00', emissiveIntensity: 0.3 });
+      const b = sphere(0.28, bm, { x: s * (DOOR_W / 2 + 0.25), y: DOOR_H + 0.9, z: 0.2 });
+      g.add(b);
+      const light = new THREE.SpotLight('#ff7a00', 0, 30, 0.6, 0.5, 1);
+      light.position.copy(b.position); light.target.position.set(s * 6, 0, 10);
+      g.add(light, light.target);
+      this.beacons.push({ mesh: b, mat: bm, light });
+    }
+    // cartel exterior sobre la puerta
+    const s = sign('MEGA LAVANDERÍA', { w: 12, h: 2, bg: '#111', fg: '#ffd23f', accent: '#ff3b6b', glow: 0.8, sub: this.level.name.toUpperCase() });
+    s.position.set(0, Math.min(H - 1.2, DOOR_H + 2.2), -0.55); s.rotation.y = PI;
+    g.add(s);
+    // plataforma exterior del muelle
+    g.add(box(DOOR_W + 4, 0.05, 8, M.hazard(), { z: -4, y: 0.01, cast: false }));
+    this.dock = g;
+    this.group.add(g);
+  }
+
+  _exterior() {
+    const { W, D, theme, level } = this;
+    const set = cloneSet(theme.ground(), 60, 60);
+    const gm = new THREE.MeshStandardMaterial({ ...set, roughness: 0.95 });
+    if (set.emissiveMap) { gm.emissive = new THREE.Color('#ffffff'); gm.emissiveIntensity = 1; }
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(500, 500), gm);
+    ground.rotation.x = -PI / 2; ground.position.y = -0.03; ground.receiveShadow = true;
+    this.group.add(ground);
+    const ext = this.staticGroup;
+    const rand = T.rng(level.id * 77);
+    const N = -D / 2;
+    // carretera del camión
+    const road = new THREE.Mesh(new THREE.PlaneGeometry(14, 120), new THREE.MeshStandardMaterial({ ...cloneSet(T.asphalt(14), 2, 16), roughness: 0.9 }));
+    road.rotation.x = -PI / 2; road.position.set(level.dockX, -0.01, N - 60); road.receiveShadow = true;
+    this.group.add(road);
+    for (let z = N - 8; z > N - 118; z -= 6) ext.add(box(0.25, 0.01, 2.5, M.color('#f5f5f5', 0.6), { x: level.dockX, y: 0.0, z, cast: false }));
+    const around = (fn, count, minR = 0) => {
+      for (let i = 0; i < count; i++) {
+        let x, z, tries = 0;
+        do { x = (rand() - 0.5) * 260; z = (rand() - 0.5) * 260; tries++; }
+        while (tries < 50 && ((Math.abs(x) < W / 2 + 12 + minR && Math.abs(z) < D / 2 + 12 + minR) || (Math.abs(x - level.dockX) < 14 && z < N)));
+        fn(x, z, rand());
+      }
+    };
+    switch (theme.exterior) {
+      case 'city': case 'neoncity': {
+        const neon = theme.exterior === 'neoncity';
+        around((x, z, r) => {
+          const h = 12 + r * (neon ? 60 : 30), w = 8 + r * 10;
+          const b = box(w, h, w, M.color(neon ? '#14131c' : ['#7d8590', '#a39c90', '#8a6f5a'][Math.floor(r * 3)], 0.8), { x, y: h / 2, z, cast: false });
+          ext.add(b);
+          const win = M.emissive(neon ? ['#ff2bd6', '#00f0ff', '#ffe600'][Math.floor(r * 3)] : '#ffe9b0', neon ? 2 : 0.8);
+          for (let k = 0; k < 4; k++) ext.add(box(w * 0.8, 0.4, 0.05, win, { x, y: 4 + k * (h / 5), z: z + w / 2 + 0.03, cast: false }));
+        }, 40, 6);
+        if (neon) for (let i = 0; i < 8; i++) { const n = neonText(['BAR', '酒', 'HOTEL', 'ラーメン', 'CYBER', 'LIVE'][i % 6], ['#ff2bd6', '#00f0ff', '#ffe600'][i % 3], { w: 8, h: 2 }); n.position.set(-60 + i * 16, 14 + (i % 3) * 6, N - 40); this.group.add(n); }
+        break;
+      }
+      case 'garden':
+        around((x, z, r) => { const p = palm(6 + r * 4, r * 10); p.position.set(x, 0, z); ext.add(p); }, 26, 4);
+        around((x, z) => ext.add(box(4, 1.2, 1.2, M.leaf(), { x, y: 0.6, z, cast: false })), 30, 2);
+        ext.add(cyl(4, 4.5, 0.8, M.color('#e8dcc8', 0.4), { x: level.dockX + 22, y: 0.4, z: N - 18 }));
+        break;
+      case 'industrial':
+        around((x, z, r) => {
+          if (r < 0.4) { ext.add(cyl(2, 2.6, 30 + r * 20, M.color('#7a6a5a', 0.9), { x, y: 20, z, cast: false })); this.fireSources.push(new THREE.Vector3(x, 45 + r * 20, z)); this.smokeStacks = (this.smokeStacks || []).concat([new THREE.Vector3(x, 35 + r * 20, z)]); }
+          else ext.add(box(12, 5, 5, M.color(['#a33', '#2a6', '#36a', '#c80'][Math.floor(r * 4)], 0.6, 0.4), { x, y: 2.5, z, ry: r * 3, cast: false }));
+        }, 30, 4);
+        break;
+      case 'snow':
+        around((x, z, r) => { const m = new THREE.Mesh(new THREE.ConeGeometry(14 + r * 20, 18 + r * 30, 7), M.color('#eef6ff', 0.8)); m.position.set(x * 1.4, (18 + r * 30) / 2 - 2, z * 1.4); ext.add(m); }, 22, 20);
+        around((x, z, r) => { const t = new THREE.Mesh(new THREE.ConeGeometry(1.8, 6 + r * 3, 8), M.color('#2d5a3d', 0.8)); t.position.set(x, 3 + r, z); ext.add(t); }, 40, 2);
+        this.snowing = true;
+        break;
+      case 'beach': {
+        around((x, z, r) => { const p = palm(7 + r * 5, r * 10); p.position.set(x, 0, z); ext.add(p); }, 40, 2);
+        const sea = new THREE.Mesh(new THREE.PlaneGeometry(600, 200), new THREE.MeshStandardMaterial({ color: '#1f8fc2', roughness: 0.1, metalness: 0.2 }));
+        sea.rotation.x = -PI / 2; sea.position.set(0, 0.02, D / 2 + 140); this.group.add(sea);
+        break;
+      }
+      case 'space': {
+        const n = 2500, pos = new Float32Array(n * 3);
+        for (let i = 0; i < n; i++) { const v = new THREE.Vector3().randomDirection().multiplyScalar(380); v.y = Math.abs(v.y) + 10; pos.set([v.x, v.y, v.z], i * 3); }
+        const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        this.group.add(new THREE.Points(g, new THREE.PointsMaterial({ color: '#ffffff', size: 1.6, sizeAttenuation: false, fog: false })));
+        const planet = new THREE.Mesh(new THREE.SphereGeometry(60, 48, 32), new THREE.MeshStandardMaterial({ color: '#4a7bd8', emissive: '#16306a', emissiveIntensity: 0.6, roughness: 0.8, fog: false }));
+        planet.position.set(-120, 90, -260); this.group.add(planet);
+        const ring = new THREE.Mesh(new THREE.RingGeometry(80, 110, 64), new THREE.MeshBasicMaterial({ color: '#c9b48a', side: THREE.DoubleSide, transparent: true, opacity: 0.5, fog: false }));
+        ring.position.copy(planet.position); ring.rotation.x = 1.2; this.group.add(ring);
+        around((x, z, r) => ext.add(box(6, 2 + r * 6, 6, M.color('#3a4256', 0.4, 0.6), { x, y: 1, z, cast: false })), 18, 2);
+        break;
+      }
+      case 'castle':
+        around((x, z, r) => {
+          const tw = new THREE.Group();
+          tw.add(cyl(4, 4.5, 22 + r * 10, M.color('#8a8378', 0.95), { y: 11 + r * 5, seg: 16 }));
+          const roof = new THREE.Mesh(new THREE.ConeGeometry(5, 8, 16), M.color('#5a2020', 0.8)); roof.position.y = 26 + r * 10; tw.add(roof);
+          tw.position.set(x, 0, z); ext.add(tw);
+        }, 10, 10);
+        around((x, z, r) => { const m = new THREE.Mesh(new THREE.ConeGeometry(20 + r * 20, 25 + r * 30, 6), M.color('#4e5a4a', 0.9)); m.position.set(x * 1.5, 10, z * 1.5); ext.add(m); }, 16, 30);
+        break;
+      case 'lava': {
+        around((x, z, r) => { const m = new THREE.Mesh(new THREE.ConeGeometry(25 + r * 30, 40 + r * 60, 8), M.color('#1a1412', 0.9)); m.position.set(x * 1.4, 15, z * 1.4); ext.add(m); }, 14, 30);
+        const lavaMat = new THREE.MeshStandardMaterial({ color: '#ff3d00', emissive: '#ff4a00', emissiveIntensity: 3 });
+        for (let i = 0; i < 6; i++) { const l = new THREE.Mesh(new THREE.PlaneGeometry(6, 140), lavaMat); l.rotation.x = -PI / 2; l.rotation.z = i * 0.5; l.position.set(-90 + i * 36, 0.01, 60 - (i % 2) * 120); this.group.add(l); }
+        this.ashFalling = true;
+        break;
+      }
+      default: break;
+    }
+  }
+
+  _registerInteractables() {
+    const I = this.interactables;
+    this.washers.forEach((m, i) => I.push({ type: 'washer', i, box: m.box, model: m }));
+    this.dryers.forEach((m, i) => I.push({ type: 'dryer', i, box: m.box, model: m }));
+    I.push({ type: 'hopper', box: this.sorter.hopperBox, model: this.sorter });
+    I.push({ type: 'bins', box: this.sorter.binsBox, model: this.sorter });
+    this.folds.forEach((m, i) => { I.push({ type: 'foldIn', i, box: m.inBox, model: m }); I.push({ type: 'foldOut', i, box: m.outBox, model: m }); });
+    this.racks.forEach((m, i) => I.push({ type: 'storage', i, box: m.box, model: m }));
+    this.detergents.forEach((m, i) => I.push({ type: 'detergent', i, box: m.box, model: m }));
+    this.carts.forEach((m, i) => I.push({ type: 'cart', i, box: m.box, model: m }));
+    this.pileBox = new THREE.Box3();
+    I.push({ type: 'pile', box: this.pileBox });
+  }
+
+  /** Lista de interactuables actual (incluye ropa en el suelo). */
+  getInteractables() {
+    const fl = this.floorPiles.list().map((d) => ({ type: 'floor', id: d.id, box: d.box }));
+    return fl.length ? this.interactables.concat(fl) : this.interactables;
+  }
+
+  // ------------------------------------------------------------- consultas
+  heightAt(x, z) { return this.mound.heightAt(x, z); }
+
+  _physHeight(x, z) {
+    const h = this.mound.heightAt(x, z);
+    const out = this._ph || (this._ph = { h: 0, onMound: false, n: new THREE.Vector3() });
+    out.h = h; out.onMound = h > 0.01;
+    if (out.onMound) this.mound.normalAt(x, z, out.n); else out.n.set(0, 1, 0);
+    return out;
+  }
+
+  /** Puntos de colisión para el jugador (las máquinas inactivas no bloquean). */
+  solidColliders() {
+    return this.colliders.filter((c) => !c.activeOnly || c.ref.active);
+  }
+
+  setDoor(open) { this.doorTarget = open ? 1 : 0; }
+  setAlarm(on) { this.alarm = on; }
+
+  _machineAppear(m) {
+    const p = m.root.position;
+    this.fx.spark.emit({ x: p.x, y: 1.5, z: p.z, count: 120, spread: [1.2, 1.2, 1.2], vel: [0, 2, 0], velSpread: 3, life: 1.6, size: 0.25, sizeEnd: 0.02, palette: ['#ffd23f', '#4fc3ff', '#ffffff'], gravity: 2 });
+    this.fx.confetti.burst(p.x, 3, p.z, 120, 5);
+    this.onEvent?.('machineAppear', m);
+  }
+
+  // ------------------------------------------------------------- bucle
+  update(dt, camera, player) {
+    this.time += dt;
+    const sim = this.sim;
+    const cam = camera.position;
+    // montón principal: el contador visual puede ir retrasado (camión en camino)
+    this.mound.setCount(Math.max(0, sim.pile - (this.visualPileOffset || 0)));
+    this.mound.update(dt, cam);
+    const R = this.mound.radius(), Hm = this.mound.peak();
+    this.pileBox.min.set(this.level.pile.x - R, 0, this.level.pile.z - R);
+    this.pileBox.max.set(this.level.pile.x + R, Math.max(0.6, Hm), this.level.pile.z + R);
+    this.physics.update(dt);
+    this.minis.batch.mesh; // (las actualizaciones se aplican al vuelo)
+    // máquinas
+    const near = (m, d = 3.6) => {
+      const p = m.root.position;
+      if (player && Math.hypot(player.x - p.x, player.z - p.z) < d) return true;
+      for (const r of sim.robots) if (Math.hypot(r.x - p.x, r.z - p.z) < 2.6 && r.state === 'act') return true;
+      return false;
+    };
+    for (let i = 0; i < this.washers.length; i++) this.washers[i].update(dt, sim.washers[i], near(this.washers[i]));
+    for (let i = 0; i < this.dryers.length; i++) this.dryers[i].update(dt, sim.dryers[i], near(this.dryers[i]));
+    this.sorter.update(dt, sim);
+    for (let i = 0; i < this.folds.length; i++) this.folds[i].update(dt, sim.folds[i], sim);
+    const perRack = Math.max(20000, Math.ceil(sim.introduced / this.racks.length));
+    for (const r of this.racks) r.update(sim.stored, perRack);
+    for (let i = 0; i < this.carts.length; i++) this.carts[i].update(dt, sim.carts[i], KIND_NAMES, player?.cartIndex === i);
+    this.floorPiles.sync(sim.floor);
+    // robots
+    const seen = new Set();
+    for (const r of sim.robots) {
+      seen.add(r.id);
+      let v = this.robotViews.get(r.id);
+      if (!v) { v = new RobotView({ group: this.group, sim }, r); this.robotViews.set(r.id, v); this.onEvent?.('robotSpawn', r); this.fx.spark.emit({ x: r.x, y: 1, z: r.z, count: 60, spread: [0.5, 1, 0.5], velSpread: 2.5, life: 1, size: 0.2, sizeEnd: 0, palette: ['#4fc3ff', '#ff5c8a', '#ffffff'] }); }
+      v.update(dt, r, (x, z) => this.mound.heightAt(x, z));
+    }
+    for (const [id, v] of this.robotViews) if (!seen.has(id)) { const p = v.root.position; this.fx.spark.emit({ x: p.x, y: 1, z: p.z, count: 50, spread: [0.5, 1, 0.5], velSpread: 2, life: 0.8, size: 0.2, sizeEnd: 0, color: '#ff5c8a' }); v.dispose(); this.robotViews.delete(id); }
+    // puerta del muelle y alarma
+    this.doorOpen += Math.sign(this.doorTarget - this.doorOpen) * Math.min(Math.abs(this.doorTarget - this.doorOpen), dt * 0.45);
+    const o = this.doorOpen;
+    this.door.scale.y = Math.max(0.02, 1 - o);
+    this.door.position.y = DOOR_H - (DOOR_H * (1 - o)) / 2;
+    for (const [k, b] of this.beacons.entries()) {
+      const on = this.alarm ? (Math.sin(this.time * 12 + k * PI) > 0 ? 1 : 0) : 0;
+      b.mat.emissiveIntensity = 0.3 + on * 6;
+      b.light.intensity = on * 120;
+    }
+    // elementos animados de la decoración
+    for (const a of this.animated) {
+      switch (a.type) {
+        case 'fan': a.obj.rotation.z += dt * a.speed; break;
+        case 'fanY': a.obj.rotation.z += dt * a.speed; break;
+        case 'holo': a.obj.rotation.z += dt * a.speed; a.obj.position.y = a.base + Math.sin(this.time * a.speed) * 0.15; break;
+        case 'flame': { const s = 0.85 + Math.sin(this.time * 13 + a.seed) * 0.1 + Math.sin(this.time * 31 + a.seed * 2) * 0.06; a.obj.scale.set(1, s, 1); break; }
+        case 'flicker': a.obj.intensity = a.base * (0.8 + Math.sin(this.time * 11 + a.seed) * 0.1 + Math.sin(this.time * 23 + a.seed) * 0.08); break;
+        case 'lava': if (a.obj.material.emissiveIntensity) a.obj.material.emissiveIntensity = 2.6 + Math.sin(this.time * 1.5) * 0.6; break;
+        case 'clock': { const d = new Date(); a.obj.getObjectByName('hour').rotation.z = -((d.getHours() % 12) / 12 + d.getMinutes() / 720) * PI * 2; a.obj.getObjectByName('min').rotation.z = -(d.getMinutes() / 60) * PI * 2; break; }
+        default: break;
+      }
+    }
+    // partículas ambientales
+    const fx = this.fx;
+    for (const f of this.fireSources) if (Math.random() < dt * 4 && f.distanceToSquared(cam) < 1600) fx.spark.emit({ x: f.x, y: f.y, z: f.z, count: 1, vel: [0, 1.2, 0], velSpread: 0.25, life: 0.8, size: 0.12, sizeEnd: 0.02, color: '#ff9a3c' });
+    if (this.smokeStacks) for (const s of this.smokeStacks) if (Math.random() < dt * 3) fx.smoke.emit({ x: s.x, y: s.y, z: s.z, count: 1, vel: [1, 2, 0], velSpread: 0.5, life: 8, size: 4, sizeEnd: 14, alpha: 0.35, color: '#6a6460', drag: 0.1 });
+    if (this.snowing && Math.random() < dt * 25) fx.dust.emit({ x: cam.x + (Math.random() - 0.5) * 60, y: 14, z: -this.D / 2 - 4 - Math.random() * 30, count: 2, vel: [3, -2.5, 1], velSpread: 0.6, life: 6, size: 0.12, alpha: 0.9, color: '#ffffff', drag: 0.1 });
+    if (this.ashFalling && Math.random() < dt * 10) fx.dust.emit({ x: cam.x + (Math.random() - 0.5) * 30, y: this.H - 1, z: cam.z + (Math.random() - 0.5) * 30, count: 1, vel: [0, -0.4, 0], velSpread: 0.3, life: 10, size: 0.06, alpha: 0.8, color: '#ff8a3a', drag: 0.2 });
+  }
+
+  dispose() {
+    this.r.scene.remove(this.group);
+    for (const v of this.robotViews.values()) v.dispose();
+    this.group.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) {
+        const ms = Array.isArray(o.material) ? o.material : [o.material];
+        for (const m of ms) { for (const k of ['map', 'normalMap', 'roughnessMap', 'emissiveMap']) if (m[k] && !m[k].userData?.shared) m[k].dispose?.(); }
+      }
+    });
+    this.mound.dispose(); this.physics.dispose(); this.minis.dispose();
+    this.r.scene.fog = null;
+  }
+}
