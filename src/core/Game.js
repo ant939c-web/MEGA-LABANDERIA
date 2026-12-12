@@ -142,6 +142,30 @@ export class Game {
     this.resume();
   }
 
+  // ------------------------------------------------------------ escena de referencia
+  /** Abre el plató de dirección artística (estándar visual de los 10 niveles). */
+  async openReference() {
+    if (this.mode === 'ref') return;
+    this.save();
+    this._suppressPause = true;
+    this.input.unlock();
+    const { ReferenceScene } = await import('../world/ReferenceScene.js');
+    this.ui.hideAll();
+    this.world.group.visible = false;
+    this.mode = 'ref';
+    this.ref = new ReferenceScene({ renderer: this.renderer, fx: this.fx, quality: this.renderer.q, onExit: () => this.closeReference() });
+  }
+
+  closeReference() {
+    if (this.mode !== 'ref') return;
+    this.ref?.dispose(); this.ref = null;
+    this.fx.clear();
+    this.world.group.visible = true;
+    this.world.applyAtmosphere();
+    this.mode = 'title';
+    this.ui.showTitle();
+  }
+
   toTitle() {
     this.save();
     this.mode = 'title';
@@ -501,6 +525,36 @@ export class Game {
     return true;
   }
 
+  /** Cámara en tercera persona: el trabajador (mismo uniforme que las manos) se ve completo. */
+  async _thirdPerson(dt) {
+    if (!this.avatar) {
+      if (this._avatarLoading) return;
+      this._avatarLoading = true;
+      const { Worker } = await import('../world/Worker.js');
+      this.avatar = new Worker();
+      this.renderer.scene.add(this.avatar.root);
+      return;
+    }
+    const p = this.player, a = this.avatar;
+    if (a.root.parent !== this.renderer.scene) this.renderer.scene.add(a.root);
+    a.root.visible = true;
+    a.root.position.set(p.pos.x, p.pos.y, p.pos.z);
+    a.root.rotation.y = p.yaw + Math.PI;
+    a.setMode(this.sim.usingCarrier ? 'push' : this.sim.hands.count > 0 ? 'carry' : 'idle');
+    a.update(dt, p.speedNow || 0);
+    this.hands.group.visible = false;
+    // cámara detrás y por encima del hombro, sin salir del edificio
+    const cam = this.camera;
+    const dir = new THREE.Vector3(); cam.getWorldDirection(dir);
+    const dist = p.ridingVehicle ? 6 : 3.4;
+    const L = this.level, hw = L.size[0] / 2 - 0.4, hd = L.size[1] / 2 - 0.4;
+    cam.position.addScaledVector(dir, -dist);
+    cam.position.y += 0.5;
+    cam.position.x = Math.max(-hw, Math.min(hw, cam.position.x));
+    cam.position.z = Math.max(-hd, Math.min(hd, cam.position.z));
+    cam.position.y = Math.max(0.6, Math.min(this.world.H - 0.4, cam.position.y));
+  }
+
   _typing() { const t = document.activeElement?.tagName; return t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT'; }
 
   memInfo() {
@@ -528,6 +582,10 @@ export class Game {
     if (key('F2')) { this.audio.init(); ui.toggleSim(); if (this.mode === 'play' && !ui.el.sim.classList.contains('hidden')) { this._suppressPause = true; inp.unlock(); } }
     if (key('F3')) { this.settings.showPerf = !this.settings.showPerf; this.profile.save(); }
     if (key('F4')) this.director.skip();
+    if (key('KeyV') && this.mode === 'play' && !this._typing()) {
+      this.thirdPerson = !this.thirdPerson;
+      ui.toast(this.thirdPerson ? 'Vista en tercera persona (V)' : 'Vista en primera persona (V)', 'ok', 1800);
+    }
 
     // simulación (sigue funcionando en pausa y en el título: los seguidores pueden ayudar siempre)
     this._drainActions(dt);
@@ -547,6 +605,12 @@ export class Game {
         carrying: this.sim.hands.count > 0 && !this.sim.usingCarrier, pushing: this.sim.usingCarrier, work: null,
         speed: this.player.speedNow, running: this.player.running, look: { x: inp.dx, y: inp.dy },
       });
+      if (this.thirdPerson) this._thirdPerson(dt);
+      else if (this.avatar) this.avatar.root.visible = false;
+    } else if (this.mode === 'ref') {
+      this.hands.group.visible = false;
+      if (this.avatar) this.avatar.root.visible = false;
+      this.ref.update(dt, this.camera);
     } else if (this.mode === 'debug' && this.debugCam) {
       // cámara libre para pruebas automáticas (window.__game.debugCam = {p:[x,y,z], t:[x,y,z]})
       this.camera.position.set(...this.debugCam.p);
@@ -567,7 +631,7 @@ export class Game {
       const k = this.shake * 0.12;
       this.camera.position.x += (Math.random() - 0.5) * k; this.camera.position.y += (Math.random() - 0.5) * k;
     }
-    this.world.update(dt, this.camera, this.mode === 'play' ? this.player : null);
+    if (this.mode !== 'ref') this.world.update(dt, this.camera, this.mode === 'play' ? this.player : null);
     this.fx.update(dt);
     ui.update(dt, this.sim, this);
 

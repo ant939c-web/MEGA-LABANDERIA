@@ -12,6 +12,28 @@ export function mat(key, params) {
   const m = params.physical ? new THREE.MeshPhysicalMaterial(params.physical) : new THREE.MeshStandardMaterial(params);
   m.name = key;
   matCache.set(key, m);
+  if (SHINY[key] != null) applyShine(m, SHINY[key]);
+  return m;
+}
+
+// Reflejos: los metales y superficies pintadas usan el mapa de entorno a
+// intensidad completa (el resto de la escena lo atenúa para no lavar el color).
+let ENV = null;
+const ENV_K = 0.42;
+const SHINY = { steel: 0.7, darkSteel: 0.7, chrome: 1.0, gold: 1.1, brass: 1.0, copper: 1.0, glass: 1.2, whitePlastic: 0.6 };
+const PENDING = new Map(); // materiales creados antes de conocer el entorno
+export function setEnvMap(tex) {
+  ENV = tex;
+  for (const [m, k] of PENDING) applyShine(m, k);
+  PENDING.clear();
+  for (const [k, m] of matCache) if (SHINY[k] != null) applyShine(m, SHINY[k]);
+}
+export function applyShine(m, k = 1) {
+  if (!m) return m;
+  if (!ENV) { PENDING.set(m, k); return m; }
+  // el entorno de estudio (RoomEnvironment) tiene paneles de luz muy intensos:
+  // se atenúa para que el barniz y el cromo brillen sin quemar la imagen
+  m.envMap = ENV; m.envMapIntensity = k * ENV_K; m.needsUpdate = true;
   return m;
 }
 
@@ -21,7 +43,7 @@ export function clearMaterialCache() {
 }
 
 export const M = {
-  steel: () => mat('steel', { color: '#c9ced4', metalness: 0.9, roughness: 0.28 }),
+  steel: () => mat('steel', { color: '#cfd5dc', metalness: 0.95, roughness: 0.24 }),
   darkSteel: () => mat('darkSteel', { color: '#4a4f57', metalness: 0.8, roughness: 0.4 }),
   chrome: () => mat('chrome', { color: '#ffffff', metalness: 1, roughness: 0.08 }),
   rubber: () => mat('rubber', { color: '#1a1a1c', metalness: 0, roughness: 0.85 }),
@@ -35,7 +57,7 @@ export const M = {
   leaf: () => mat('leaf', { color: '#2f7a35', metalness: 0, roughness: 0.75, side: THREE.DoubleSide }),
   trunk: () => mat('trunk', { color: '#6b4a2b', metalness: 0, roughness: 0.9 }),
   pot: () => mat('pot', { color: '#b0603a', metalness: 0, roughness: 0.8 }),
-  glass: () => mat('glass', { color: '#a8d8ff', metalness: 0.1, roughness: 0.05, transparent: true, opacity: 0.25, depthWrite: false }),
+  glass: () => mat('glass', { physical: { color: '#cfe9ff', metalness: 0, roughness: 0.04, transparent: true, opacity: 0.28, depthWrite: false, clearcoat: 1, clearcoatRoughness: 0.03 } }),
   emissive: (color, intensity = 2) => mat(`emis:${color}:${intensity}`, { color: '#000000', emissive: color, emissiveIntensity: intensity, toneMapped: true }),
   color: (color, rough = 0.6, metal = 0) => mat(`c:${color}:${rough}:${metal}`, { color, roughness: rough, metalness: metal }),
   hazard: () => {

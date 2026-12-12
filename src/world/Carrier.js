@@ -39,7 +39,7 @@ function bulgyBag(w, h, d, mat) {
 }
 
 /** Construye la malla de un tier. Devuelve {root, wheels, bed:{w,d,h,y}, label}. */
-function buildTier(tier, style) {
+export function buildTier(tier, style) {
   const r = new THREE.Group();
   const wheels = [];
   const accent = new THREE.MeshStandardMaterial({ color: style.raw.accent, roughness: 0.8 });

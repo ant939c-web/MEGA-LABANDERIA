@@ -321,6 +321,7 @@ export class UI {
       <div class="menu">
         <button class="btn" id="tPlay">▶ JUGAR</button>
         <button class="btn sec" id="tLevels">🗺️ Niveles</button>
+        <button class="btn sec" id="tRef">🎨 Escena de referencia</button>
         <button class="btn sec" id="tHelp">❓ Cómo jugar</button>
         <button class="btn sec" id="tLive">📡 TikTok LIVE</button>
         <button class="btn sec" id="tSettings">⚙️ Ajustes</button>
@@ -330,12 +331,16 @@ export class UI {
     $('#tPlay').onclick = () => { this.game.audio.init(); this.game.startLevel(this.game.profile.data.lastLevel || 0); };
     $('#tLevels').onclick = () => { this.game.audio.init(); this.showLevels(); };
     $('#tHelp').onclick = () => this.showHelp();
+    $('#tRef').onclick = () => { this.game.audio.init(); this.game.openReference(); };
     $('#tLive').onclick = () => this.showLive();
     $('#tSettings').onclick = () => this.showSettings();
     $('#tStats').onclick = () => this.showStats();
   }
 
   hideTitle() { this.el.title.classList.add('hidden'); this.el.hud.classList.remove('hidden'); }
+
+  /** Oculta todo el interfaz (escena de referencia). */
+  hideAll() { this.el.title.classList.add('hidden'); this.el.hud.classList.add('hidden'); }
 
   showLevels() {
     const p = this.game.profile;

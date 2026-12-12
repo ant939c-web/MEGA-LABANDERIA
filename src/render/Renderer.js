@@ -8,11 +8,44 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+
+/**
+ * Gradación de color de la dirección artística ("animado realista"):
+ * saturación viva sin quemar, curva de contraste suave, sombras ligeramente
+ * frías y luces cálidas (split-toning) y viñeta. Se aplica tras el tonemapping,
+ * igual en los 10 niveles para que todo pertenezca al mismo universo visual.
+ */
+export const GradeShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uSat: { value: 1.14 }, uContrast: { value: 1.06 }, uVignette: { value: 0.28 },
+    uShadowTint: { value: new THREE.Color('#2b3f66') }, uHighTint: { value: new THREE.Color('#ffd9a8') }, uSplit: { value: 0.07 },
+    uLift: { value: 0.012 },
+  },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `
+    uniform sampler2D tDiffuse; uniform float uSat, uContrast, uVignette, uSplit, uLift; uniform vec3 uShadowTint, uHighTint;
+    varying vec2 vUv;
+    void main(){
+      vec4 t = texture2D(tDiffuse, vUv);
+      vec3 c = t.rgb;
+      float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+      c = mix(vec3(l), c, uSat);                                  // saturación
+      c = (c - 0.5) * uContrast + 0.5;                            // contraste
+      c = c * (1.0 - uLift) + uLift;                              // negros no aplastados
+      c += uSplit * (mix(uShadowTint, uHighTint, smoothstep(0.15, 0.85, l)) - 0.5) * 0.6; // split-toning
+      vec2 d = vUv - 0.5;
+      c *= 1.0 - uVignette * smoothstep(0.35, 0.95, length(d * vec2(1.15, 1.0)) * 1.4); // viñeta
+      gl_FragColor = vec4(clamp(c, 0.0, 1.0), t.a);
+    }`,
+};
 
 export const QUALITY = {
-  low: { pixelRatio: 0.75, shadowMap: 1024, shadows: true, bloom: false, smaa: false, mound: 4000, heaps: 2000, mini: 3500, physics: 400, loose: 700 },
-  medium: { pixelRatio: 1, shadowMap: 2048, shadows: true, bloom: true, smaa: false, mound: 9000, heaps: 3000, mini: 5000, physics: 700, loose: 1300 },
-  high: { pixelRatio: 1.5, shadowMap: 4096, shadows: true, bloom: true, smaa: true, mound: 15000, heaps: 4200, mini: 7000, physics: 900, loose: 1800 },
+  low: { pixelRatio: 0.75, shadowMap: 1024, shadows: true, bloom: false, smaa: false, ao: false, shadowRadius: 2, mound: 4000, heaps: 2000, mini: 3500, physics: 400, loose: 700 },
+  medium: { pixelRatio: 1, shadowMap: 2048, shadows: true, bloom: true, smaa: false, ao: false, shadowRadius: 3, mound: 9000, heaps: 3000, mini: 5000, physics: 700, loose: 1300 },
+  high: { pixelRatio: 1.5, shadowMap: 4096, shadows: true, bloom: true, smaa: true, ao: true, shadowRadius: 4, mound: 15000, heaps: 4200, mini: 7000, physics: 900, loose: 1800 },
 };
 
 export class Renderer {
@@ -49,6 +82,17 @@ export class Renderer {
     this.composer = new EffectComposer(r);
     this.worldPass = new RenderPass(this.scene, this.camera);
     this.composer.addPass(this.worldPass);
+    // oclusión ambiental: volumen y contacto entre prendas, máquinas y suelo
+    this.ao = null;
+    if (this.q.ao) {
+      try {
+        this.ao = new GTAOPass(this.scene, this.camera, 512, 512);
+        this.ao.blendIntensity = 0.85;
+        this.ao.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.4, thickness: 1.5, scale: 1.0, samples: 12 });
+        this.ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
+        this.composer.addPass(this.ao);
+      } catch (e) { console.warn('GTAO no disponible', e); this.ao = null; }
+    }
     this.handsPass = new RenderPass(this.overlayScene, this.camera);
     this.handsPass.clear = false;
     this.handsPass.clearDepth = true;
@@ -58,6 +102,8 @@ export class Renderer {
     this.composer.addPass(this.bloom);
     this.output = new OutputPass();
     this.composer.addPass(this.output);
+    this.grade = new ShaderPass(GradeShader);
+    this.composer.addPass(this.grade);
     this.smaa = null;
     if (this.q.smaa) { this.smaa = new SMAAPass(); this.composer.addPass(this.smaa); }
 
@@ -65,6 +111,12 @@ export class Renderer {
     this._resize = () => this.resize();
     window.addEventListener('resize', this._resize);
     this.resize();
+  }
+
+  /** Ajustes de gradación por nivel (siempre dentro del mismo estilo). */
+  setGrade({ sat = 1.14, contrast = 1.06, vignette = 0.28, split = 0.07 } = {}) {
+    const u = this.grade.uniforms;
+    u.uSat.value = sat; u.uContrast.value = contrast; u.uVignette.value = vignette; u.uSplit.value = split;
   }
 
   setBloom(strength, threshold = 0.86) {
@@ -83,6 +135,7 @@ export class Renderer {
     this.composer.setSize(w, h);
     this.composer.setPixelRatio(this.renderer.getPixelRatio());
     this.bloom.resolution.set(w / 2, h / 2);
+    if (this.ao) this.ao.setSize(Math.round(w * this.renderer.getPixelRatio() * 0.6), Math.round(h * this.renderer.getPixelRatio() * 0.6));
     this.height = h * this.renderer.getPixelRatio();
     for (const f of this.onResize) f(w, h, this.height);
   }

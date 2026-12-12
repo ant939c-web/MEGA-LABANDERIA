@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import * as T from '../render/textures.js';
 import { cloneSet } from '../render/textures.js';
 import { getTheme } from './themes.js';
-import { M, box, cyl, sphere, sign, palm, batchStatic, neonText, pipeRun } from './props.js';
+import { M, box, cyl, sphere, sign, palm, batchStatic, neonText, pipeRun, setEnvMap } from './props.js';
 import { ClothPhysics, MiniPiles } from '../render/GarmentField.js';
 import { WasherModel, makeStyle } from './machines.js';
 import { NavGrid, RobotView } from './robots.js';
@@ -17,6 +17,23 @@ import { RankingBoard } from './RankingBoard.js';
 const PI = Math.PI;
 export const DOOR_W = 10;
 export const DOOR_H = 8.5;
+
+// Variación por nivel DENTRO del estilo común (ver docs/DIRECCION_ARTISTICA.md):
+// misma gradación base, con matiz de saturación/contraste/tono propio y un
+// contraluz con el color ambiental del escenario.
+const LEVEL_GRADE = {
+  barrio: { sat: 1.14, contrast: 1.06, split: 0.07 },
+  hotel: { sat: 1.1, contrast: 1.05, split: 0.06 },
+  hospital: { sat: 1.06, contrast: 1.04, split: 0.04 },
+  fabrica: { sat: 1.08, contrast: 1.1, split: 0.08 },
+  polar: { sat: 1.05, contrast: 1.05, split: 0.03 },
+  tropical: { sat: 1.2, contrast: 1.06, split: 0.08 },
+  espacial: { sat: 1.12, contrast: 1.08, split: 0.05 },
+  castillo: { sat: 1.1, contrast: 1.08, split: 0.1 },
+  neon: { sat: 1.22, contrast: 1.1, vignette: 0.34, split: 0.05 },
+  volcan: { sat: 1.18, contrast: 1.1, vignette: 0.32, split: 0.1 },
+};
+const LEVEL_RIM = { polar: '#a8d4ff', volcan: '#ff9a5a', neon: '#ff4fd8', espacial: '#7fd0ff', castillo: '#ffb070', tropical: '#a0e8ff', hospital: '#cfe8ff' };
 
 export class World {
   constructor({ renderer, level, sim, quality, fx, rankings }) {
@@ -41,12 +58,7 @@ export class World {
     const { W, D, H, level, theme } = this;
     const scene = this.r.scene;
     scene.add(this.group);
-    // cielo / fondo / niebla
-    scene.background = new THREE.Color(theme.bg);
-    // niebla suave (sólo profundidad, no "neblina"), y bloom reservado a lo emisivo
-    scene.fog = new THREE.Fog(theme.fog[0], theme.fog[1] * 1.6, theme.fog[2] * 1.8);
-    this.r.renderer.toneMappingExposure = theme.exposure * (theme.bright ? 0.82 : 0.95);
-    this.r.setBloom(theme.bloom[0] * 0.75, Math.max(0.93, theme.bloom[1]));
+    this.applyAtmosphere();
     this._sky();
     this._lights();
     this._shell();
@@ -137,12 +149,24 @@ export class World {
     this.group.add(this.sky);
   }
 
+  /** Fondo, niebla, exposición, bloom, IBL y gradación de color del tema (se reaplica al volver de la escena de referencia). */
+  applyAtmosphere() {
+    const theme = this.theme, scene = this.r.scene;
+    scene.background = new THREE.Color(theme.bg);
+    // niebla suave (sólo profundidad, no "neblina"), y bloom reservado a lo emisivo
+    scene.fog = new THREE.Fog(theme.fog[0], theme.fog[1] * 1.6, theme.fog[2] * 1.8);
+    this.r.renderer.toneMappingExposure = theme.exposure * (theme.bright ? 0.82 : 0.95);
+    this.r.setBloom(theme.bloom[0] * 0.75, Math.max(0.93, theme.bloom[1]));
+    scene.environmentIntensity = theme.envIntensity ?? 0.35;
+    setEnvMap(this.r.envMap);
+    this.r.setGrade(theme.grade || LEVEL_GRADE[this.level.theme] || {});
+  }
+
   _lights() {
     const t = this.theme;
     const hemi = new THREE.HemisphereLight(t.hemi[0], t.hemi[1], t.hemi[2]);
     this.group.add(hemi);
     // interior: el "sol" entra como luz cenital suavizada (claraboyas); el IBL se atenúa
-    this.r.scene.environmentIntensity = t.envIntensity ?? 0.35;
     const sun = new THREE.DirectionalLight(t.sun[0], t.sun[1] * (t.openWalls ? 0.8 : 0.5));
     sun.position.set(...t.sun[2]);
     sun.castShadow = this.q.shadows;
@@ -151,11 +175,16 @@ export class World {
     sun.shadow.mapSize.set(this.q.shadowMap, this.q.shadowMap);
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.04;
+    sun.shadow.radius = this.q.shadowRadius || 3; // sombras suaves
     sun.target.position.set(0, 0, 0);
     this.group.add(sun, sun.target);
     this.sun = sun;
-    // luz de relleno interior suave
-    const fill = new THREE.AmbientLight(t.lampColor, 0.18);
+    // iluminación cinematográfica: relleno frío desde el lado opuesto al sol
+    // (contraluz que separa volúmenes) + ambiente cálido muy suave
+    const rim = new THREE.DirectionalLight(t.rimColor || LEVEL_RIM[this.level.theme] || '#9cc4ff', (t.rim ?? 0.55) * (t.bright ? 0.7 : 1));
+    rim.position.set(-t.sun[2][0], Math.abs(t.sun[2][1]) * 0.6, -t.sun[2][2]);
+    this.group.add(rim);
+    const fill = new THREE.AmbientLight(t.lampColor, 0.14);
     this.group.add(fill);
   }
 

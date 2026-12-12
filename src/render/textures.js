@@ -63,6 +63,29 @@ export function hexToRgb(hex) {
  * Crea una textura a partir de una función por píxel que devuelve [r,g,b,h]
  * (h = altura 0..1 usada para generar el mapa normal).
  */
+/** Altura (Float32, size×size, tileable) → canvas de mapa normal por Sobel. */
+export function heightToNormal(h, size, normalStrength = 2) {
+  const nc = canvas(size);
+  const nctx = nc.getContext('2d');
+  const nimg = nctx.createImageData(size, size);
+  const H = (x, y) => h[((y + size) % size) * size + ((x + size) % size)];
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = (H(x + 1, y - 1) + 2 * H(x + 1, y) + H(x + 1, y + 1)) - (H(x - 1, y - 1) + 2 * H(x - 1, y) + H(x - 1, y + 1));
+      const dy = (H(x - 1, y + 1) + 2 * H(x, y + 1) + H(x + 1, y + 1)) - (H(x - 1, y - 1) + 2 * H(x, y - 1) + H(x + 1, y - 1));
+      const nx = -dx * normalStrength, ny = dy * normalStrength, nz = 1;
+      const l = Math.hypot(nx, ny, nz);
+      const i = (y * size + x) * 4;
+      nimg.data[i] = (nx / l * 0.5 + 0.5) * 255;
+      nimg.data[i + 1] = (ny / l * 0.5 + 0.5) * 255;
+      nimg.data[i + 2] = (nz / l * 0.5 + 0.5) * 255;
+      nimg.data[i + 3] = 255;
+    }
+  }
+  nctx.putImageData(nimg, 0, 0);
+  return nc;
+}
+
 function generate(key, size, fn, { normalStrength = 2, repeat = 1, roughFn = null, emissiveFn = null } = {}) {
   if (cache.has(key)) return cache.get(key);
   const c = canvas(size);
@@ -87,24 +110,7 @@ function generate(key, size, fn, { normalStrength = 2, repeat = 1, roughFn = nul
   const map = new THREE.CanvasTexture(c);
   map.colorSpace = THREE.SRGBColorSpace;
   // mapa normal por Sobel (con envoltura, para que siga siendo tileable)
-  const nc = canvas(size);
-  const nctx = nc.getContext('2d');
-  const nimg = nctx.createImageData(size, size);
-  const H = (x, y) => h[((y + size) % size) * size + ((x + size) % size)];
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const dx = (H(x + 1, y - 1) + 2 * H(x + 1, y) + H(x + 1, y + 1)) - (H(x - 1, y - 1) + 2 * H(x - 1, y) + H(x - 1, y + 1));
-      const dy = (H(x - 1, y + 1) + 2 * H(x, y + 1) + H(x + 1, y + 1)) - (H(x - 1, y - 1) + 2 * H(x, y - 1) + H(x + 1, y - 1));
-      let nx = -dx * normalStrength, ny = dy * normalStrength, nz = 1;
-      const l = Math.hypot(nx, ny, nz);
-      const i = (y * size + x) * 4;
-      nimg.data[i] = (nx / l * 0.5 + 0.5) * 255;
-      nimg.data[i + 1] = (ny / l * 0.5 + 0.5) * 255;
-      nimg.data[i + 2] = (nz / l * 0.5 + 0.5) * 255;
-      nimg.data[i + 3] = 255;
-    }
-  }
-  nctx.putImageData(nimg, 0, 0);
+  const nc = heightToNormal(h, size, normalStrength);
   const normalMap = new THREE.CanvasTexture(nc);
   const res = { map, normalMap };
   if (rough) {
@@ -346,6 +352,41 @@ export function fabric(seed = 13) {
     const k = 200 + over * 40 + fuzz * 15;
     o[0] = o[1] = o[2] = k; o[3] = over * 0.6 + fuzz * 0.2;
   }, { normalStrength: 2.2, roughFn: () => 0.92 });
+}
+
+/**
+ * Tela de prenda (estilo animado realista): trama fina, pliegues y arrugas
+ * largas, dobladillo con costura en los bordes del patrón y leves manchas.
+ * El color lo pone cada instancia; aquí sólo luminancia y relieve.
+ */
+export function cloth(seed = 21) {
+  const n = new Noise(seed);
+  const rand = rng(seed * 7 + 1);
+  // pliegues: crestas sinuosas en direcciones aleatorias
+  const folds = [];
+  for (let i = 0; i < 9; i++) folds.push({ a: rand() * Math.PI, f: 2 + rand() * 5, ph: rand() * 6.28, w: 0.04 + rand() * 0.08, k: 0.4 + rand() * 0.6 });
+  return generate(`cloth:${seed}`, 512, (u, v, o) => {
+    const t = 96;
+    const wx = Math.sin(u * t * Math.PI * 2) * 0.5 + 0.5;
+    const wy = Math.sin(v * t * Math.PI * 2) * 0.5 + 0.5;
+    const weave = ((Math.floor(u * t) + Math.floor(v * t)) & 1) ? wx : wy;
+    let fold = 0;
+    for (const f of folds) {
+      const d = Math.cos(f.a) * u + Math.sin(f.a) * v;
+      const wob = Math.sin((Math.sin(f.a) * u - Math.cos(f.a) * v) * f.f * 6.28 + f.ph) * 0.05;
+      const q = ((d + wob + f.ph) % 0.5 + 0.5) % 0.5 - 0.25;
+      fold += f.k * Math.exp(-(q * q) / (f.w * f.w * 0.5));
+    }
+    const fuzz = n.n2(u * 64, v * 64, 64);
+    const mottle = n.n2(u * 6, v * 6, 6);
+    // dobladillo + costura (los UV de cada prenda cubren su silueta)
+    const e = Math.min(u, v, 1 - u, 1 - v);
+    const hem = e < 0.035 ? 1 : 0;
+    const stitch = e > 0.04 && e < 0.05 && (Math.floor((u + v) * 160) & 1) ? 1 : 0;
+    let k = 222 + weave * 22 + fuzz * 12 - fold * 26 + (mottle - 0.5) * 22 - hem * 18 - stitch * 40;
+    o[0] = o[1] = o[2] = k;
+    o[3] = weave * 0.12 + fold * 0.55 + fuzz * 0.05 + hem * 0.25 - stitch * 0.1;
+  }, { normalStrength: 3.2 });
 }
 
 export function asphalt(seed = 14) {

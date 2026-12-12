@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { garmentLibrary } from '../render/GarmentGeometry.js';
 import { garmentMaterial, garmentColor } from '../render/GarmentField.js';
+import { workerMaterials } from '../world/Worker.js';
 
 const PI = Math.PI;
 const damp = (a, b, k, dt) => a + (b - a) * Math.min(1, k * dt);
@@ -29,8 +30,11 @@ function buildHand(side, sleeveMat, gloveMat) {
   // antebrazo con manga del uniforme
   const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.07, 0.42, 14), sleeveMat);
   sleeve.rotation.x = PI / 2; sleeve.position.z = 0.27; root.add(sleeve);
-  const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.05, 14), gloveMat);
+  const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.05, 14), workerMaterials().gloveCuff);
   cuff.rotation.x = PI / 2; cuff.position.z = 0.06; root.add(cuff);
+  // banda reflectante del puño del uniforme
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.066, 0.025, 14, 1, true), workerMaterials().reflective);
+  band.rotation.x = PI / 2; band.position.z = 0.16; root.add(band);
   // palma
   const palm = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.035, 0.1, 2, 1, 2), gloveMat);
   palm.position.set(0, 0, -0.02); root.add(palm);
@@ -61,8 +65,11 @@ export class Hands {
     overlayScene.add(this.group);
     this.pivot = new THREE.Group();
     this.group.add(this.pivot);
-    this.sleeveMat = new THREE.MeshStandardMaterial({ color: '#2b5fa8', roughness: 0.85 });
-    this.gloveMat = new THREE.MeshStandardMaterial({ color: '#ffcc1a', roughness: 0.38, metalness: 0.0 });
+    // mismos materiales que el trabajador en tercera persona (uniforme y guantes)
+    const W = workerMaterials();
+    this.sleeveMat = W.uniform;
+    this.gloveMat = W.glove;
+    this.bandMat = W.reflective;
     this.L = buildHand('L', this.sleeveMat, this.gloveMat);
     this.R = buildHand('R', this.sleeveMat, this.gloveMat);
     this.pivot.add(this.L.root, this.R.root);

@@ -2,7 +2,7 @@
 // Cada modelo lee el estado de la simulación en update() — nunca lo modifica.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { M, box, cyl, sphere, sign } from './props.js';
+import { M, box, cyl, sphere, sign, applyShine } from './props.js';
 import { paintedMetal, metalPlate } from '../render/textures.js';
 import { StatusBoard, fmtShort } from './StatusBoard.js';
 import { FOOTPRINTS, WASHER_SCALE } from '../sim/levels.js';
@@ -17,10 +17,11 @@ export function makeStyle(theme) {
   const s = theme.machine;
   const pm = paintedMetal(s.body, 70, 0.15);
   const trim = { steel: M.steel, gold: M.gold, brass: M.brass, chrome: M.chrome, darkSteel: M.darkSteel }[s.trim] || M.steel;
+  // pintura industrial con barniz (clearcoat): brillos y reflejos nítidos
   return {
-    body: new THREE.MeshStandardMaterial({ color: '#ffffff', map: pm.map, normalMap: pm.normalMap, roughness: 0.42, metalness: 0.25 }),
-    panel: M.color(s.panel, 0.4, 0.3),
-    accent: M.color(s.accent, 0.35, 0.3),
+    body: applyShine(new THREE.MeshPhysicalMaterial({ color: '#dedede', map: pm.map, normalMap: pm.normalMap, normalScale: new THREE.Vector2(0.4, 0.4), roughness: 0.45, metalness: 0.05, clearcoat: 0.55, clearcoatRoughness: 0.3 }), 0.4),
+    panel: applyShine(new THREE.MeshPhysicalMaterial({ color: s.panel, roughness: 0.38, metalness: 0.2, clearcoat: 0.6, clearcoatRoughness: 0.2 }), 0.55),
+    accent: applyShine(new THREE.MeshPhysicalMaterial({ color: s.accent, roughness: 0.32, metalness: 0.1, clearcoat: 0.9, clearcoatRoughness: 0.1 }), 0.6),
     trim: trim(),
     glow: s.glow,
     raw: s,
@@ -113,11 +114,17 @@ export class WasherModel {
     // panel de control inclinado
     const panel = box(2.3, 0.42, 0.5, style.panel, { y: H + 0.35, z: 0.85 });
     panel.rotation.x = -0.5; b.add(panel);
-    this.screenMat = new THREE.MeshStandardMaterial({ color: '#000', emissive: style.glow, emissiveIntensity: 1.2 });
+    // pantalla digital (texto real: fase, tiempo y carga)
+    this.scrCanvas = document.createElement('canvas'); this.scrCanvas.width = 256; this.scrCanvas.height = 72;
+    this.scrTex = new THREE.CanvasTexture(this.scrCanvas); this.scrTex.colorSpace = THREE.SRGBColorSpace;
+    this.screenMat = new THREE.MeshStandardMaterial({ color: '#000', emissive: '#ffffff', emissiveMap: this.scrTex, emissiveIntensity: 1.6 });
+    this.scrKey = '';
     const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.22), this.screenMat);
     screen.position.set(0.3, H + 0.43, 1.1); screen.rotation.x = -0.5; b.add(screen);
     this.btnMat = new THREE.MeshStandardMaterial({ color: '#2b2', emissive: '#2f2', emissiveIntensity: 0.5 });
     const btn = sphere(0.09, this.btnMat, { x: -0.6, y: H + 0.41, z: 1.12 }); b.add(btn);
+    this.btn = btn; this.btnT = 0;
+    for (let i = 0; i < 3; i++) { const k = cyl(0.05, 0.05, 0.05, M.chrome(), { x: -0.25 + i * 0.13, y: H + 0.42, z: 1.1, rx: PI / 2 - 0.5, seg: 14 }); b.add(k); }
     const nameplate = sign(`LAVADORA ${String(index + 1).padStart(2, '0')}`, { w: 1.1, h: 0.2, bg: style.raw.accent, fg: '#fff' });
     nameplate.position.set(0, 0.45, 1.2); b.add(nameplate);
     // cajetín de detergente
@@ -154,7 +161,7 @@ export class WasherModel {
     this.hinge.position.set(-0.86, 1.31, 1.2);
     const door = new THREE.Group(); door.position.x = 0.86; this.hinge.add(door);
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.11, 16, 48), style.trim); ring.castShadow = true; door.add(ring);
-    const glass = new THREE.Mesh(new THREE.SphereGeometry(1.3, 40, 8, 0, PI * 2, 0, 0.545), new THREE.MeshPhysicalMaterial({ color: '#cfe8ff', transparent: true, opacity: 0.28, roughness: 0.04, metalness: 0, clearcoat: 1, depthWrite: false }));
+    const glass = new THREE.Mesh(new THREE.SphereGeometry(1.3, 40, 8, 0, PI * 2, 0, 0.545), applyShine(new THREE.MeshPhysicalMaterial({ color: '#cfe8ff', transparent: true, opacity: 0.24, roughness: 0.03, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.02, depthWrite: false }), 1.6));
     glass.rotation.x = PI / 2; glass.position.z = -1.3 + 0.24; glass.renderOrder = 3; door.add(glass);
     door.add(box(0.12, 0.3, 0.12, M.black(), { x: 0.82, z: 0.06 }));
     this.ledMat = new THREE.MeshBasicMaterial({ color: '#4fc3ff', toneMapped: false });
@@ -244,7 +251,8 @@ export class WasherModel {
     this.doorOpen += (wantOpen - this.doorOpen) * Math.min(1, dt * (foaming ? 9 : 4));
     this.hinge.rotation.y = -this.doorOpen * 1.9;
     // cajetín de detergente: se abre solo al arrancar
-    if (w.state === 'running' && this.lastState !== 'running') this.drawerT = 1.6;
+    if (w.state === 'running' && this.lastState !== 'running') { this.drawerT = 1.6; this.btnT = 0.35; }
+    if (this.btnT > 0) { this.btnT -= dt; this.btn.scale.set(1, 1, 1 - Math.sin(Math.max(0, this.btnT) / 0.35 * PI) * 0.6); }
     this.lastState = w.state;
     if (this.drawerT > 0) this.drawerT -= dt;
     const dz = this.drawerT > 0 ? Math.min(1, Math.min(this.drawerT, 1.6 - this.drawerT) * 4) * 0.35 : 0;
@@ -271,7 +279,8 @@ export class WasherModel {
     } else { col = STATE_COLORS.running; title = `${phase}…`; line = `${fmtShort(w.load)} · ${Math.ceil((w.cycle - w.t) / (sim.boosts.washMul || 1))} s`; prog = p; icon = '🫧'; }
     const blink = foaming || warning ? (Math.sin(this.time * (warning ? 22 : 14)) > 0 ? 1 : 0.2) : 1;
     this.ledMat.color.set(col).multiplyScalar(2.2 * blink);
-    this.screenMat.emissive.set(col);
+    this._screen(foaming ? 'ERR  E-07' : warning ? '!! ESPUMA !!' : w.state === 'running' ? `${phase.slice(0, 9).toUpperCase()}` : w.state === 'filling' ? 'CARGANDO' : 'LISTA',
+      w.state === 'running' ? `${String(Math.floor(Math.max(0, w.cycle - w.t) / 60)).padStart(2, '0')}:${String(Math.ceil(Math.max(0, w.cycle - w.t)) % 60).padStart(2, '0')}` : w.state === 'filling' ? `${Math.round(w.load / sim.washerCap * 100)}%` : '--:--', col);
     this.btnMat.emissive.set(w.state === 'running' || foaming ? '#ff3030' : '#30ff60');
     this.drumMat.emissiveIntensity = w.state === 'running' ? 0.35 : 0.05;
     this.board.draw(title, line, prog, col, icon);
@@ -287,6 +296,20 @@ export class WasherModel {
       const wp = this.worldPoint(0, 0.1, -1.2);
       fx.water.emit({ x: wp.x, y: 0.05, z: wp.z, count: 3, vel: [0, 0.5, 0], velSpread: 0.6, life: 0.8, size: 0.05, color: '#8fd3ff', gravity: 4, alpha: 0.7 });
     }
+  }
+
+  _screen(a, b, col) {
+    const key = a + b + col;
+    if (key === this.scrKey) return;
+    this.scrKey = key;
+    const g = this.scrCanvas.getContext('2d');
+    g.fillStyle = '#05080c'; g.fillRect(0, 0, 256, 72);
+    g.fillStyle = col; g.shadowColor = col; g.shadowBlur = 8;
+    g.font = '800 26px "Courier New", monospace'; g.textBaseline = 'middle';
+    g.fillText(a, 10, 22);
+    g.font = '900 30px "Courier New", monospace';
+    g.fillText(b, 10, 54);
+    this.scrTex.needsUpdate = true;
   }
 
   /** Punto de la boca del tambor (para animar prendas que entran). */

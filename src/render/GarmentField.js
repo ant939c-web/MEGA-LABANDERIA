@@ -11,8 +11,8 @@
 //    acompaña a la superficie de la montaña y se funde con ella.
 import * as THREE from 'three';
 import { GARMENT_TYPES, buildMixTable, pickFromMix } from '../sim/garments.js';
-import { garmentLibrary } from './GarmentGeometry.js';
-import { fabric, rng, cloneSet } from './textures.js';
+import { garmentLibrary, OUTLINES } from './GarmentGeometry.js';
+import { cloth, rng, heightToNormal } from './textures.js';
 
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
@@ -25,7 +25,7 @@ const _up = new THREE.Vector3(0, 1, 0);
 const _n = new THREE.Vector3();
 
 export const TINT = {
-  dirty: (c, r) => c.multiplyScalar(0.5 + r * 0.12).lerp(_tmpBrown, 0.3),
+  dirty: (c, r) => c.multiplyScalar(0.8 + r * 0.12).lerp(_tmpBrown, 0.1 + r * 0.08),
   sorted: (c, r) => c.multiplyScalar(0.62 + r * 0.1).lerp(_tmpBrown, 0.15),
   wet: (c) => c.multiplyScalar(0.72),
   dry: (c) => c,
@@ -34,14 +34,16 @@ export const TINT = {
 const _tmpBrown = new THREE.Color('#5a4630');
 
 let SHARED_MAT = null;
+/** Material único de todas las prendas: tela con trama, pliegues y brillo de tela (sheen). */
 export function garmentMaterial() {
   if (SHARED_MAT) return SHARED_MAT;
-  const f = fabric(13);
+  const f = cloth(21);
   const map = f.map.clone(); map.needsUpdate = true; map.repeat.set(1, 1);
   const nrm = f.normalMap.clone(); nrm.needsUpdate = true; nrm.repeat.set(1, 1);
-  SHARED_MAT = new THREE.MeshStandardMaterial({
-    map, normalMap: nrm, normalScale: new THREE.Vector2(0.6, 0.6),
-    roughness: 0.93, metalness: 0, side: THREE.DoubleSide,
+  SHARED_MAT = new THREE.MeshPhysicalMaterial({
+    map, normalMap: nrm, normalScale: new THREE.Vector2(0.9, 0.9),
+    roughness: 0.86, metalness: 0, side: THREE.DoubleSide, vertexColors: true,
+    sheen: 0.7, sheenRoughness: 0.55, sheenColor: new THREE.Color('#ffffff'),
   });
   return SHARED_MAT;
 }
@@ -55,41 +57,110 @@ export function garmentColor(type, kind, r, out = new THREE.Color(), palette = n
 }
 
 /**
- * Textura "retales": cientos de prendas pintadas con los colores del nivel.
- * Cubre el núcleo de la montaña para que, incluso entre las prendas 3D,
- * se lea como un amasijo de ropa (y no como una superficie lisa).
+ * Textura "montón de ropa" para el núcleo de la montaña: siluetas reales de
+ * prendas (camisas, pantalones, toallas...) superpuestas en capas, cada una
+ * con sombra proyectada, volumen (degradado), pliegues y costuras, más un
+ * mapa de alturas → mapa normal para que la luz marque el relieve de cada
+ * prenda. Se lee como un amasijo real de tela, no como confeti.
+ * Devuelve { map, normalMap } (tileables, cacheados).
  */
 const PATCH_CACHE = new Map();
 export function patchTexture(mix, kind = 'dirty', seed = 1, palette = null) {
+  seed = (seed % 3) + 1; // 3 variantes por nivel: comparten textura en GPU
   const key = JSON.stringify(mix) + kind + seed + (palette || '');
   if (PATCH_CACHE.has(key)) return PATCH_CACHE.get(key);
-  const S = 512;
-  const cv = document.createElement('canvas'); cv.width = cv.height = S;
-  const g = cv.getContext('2d');
+  const S = 1024;
+  const mk = () => { const cv = document.createElement('canvas'); cv.width = cv.height = S; return cv; };
+  const cv = mk(), hv = mk();
+  const g = cv.getContext('2d'), hg = hv.getContext('2d');
   const rand = rng(seed * 97 + 5);
   const table = buildMixTable(mix);
-  const c = new THREE.Color();
-  g.fillStyle = '#3b3128'; g.fillRect(0, 0, S, S);
-  for (let i = 0; i < 900; i++) {
+  const c = new THREE.Color(), c2 = new THREE.Color();
+  g.fillStyle = '#2a221b'; g.fillRect(0, 0, S, S);
+  hg.fillStyle = '#000'; hg.fillRect(0, 0, S, S);
+  const hex = (col) => '#' + col.getHexString(THREE.SRGBColorSpace);
+  const N = 340;
+  for (let i = 0; i < N; i++) {
+    const layer = i / N; // las de encima quedan más altas en el mapa de alturas
     const type = pickFromMix(table, rand());
+    const T = GARMENT_TYPES[type];
+    const outline = OUTLINES[T.id];
     garmentColor(type, kind, rand(), c, palette);
-    const x = rand() * S, y = rand() * S, w = 14 + rand() * 46, h = 8 + rand() * 26, a = rand() * Math.PI;
-    for (const [ox, oy] of [[0, 0], [S, 0], [-S, 0], [0, S], [0, -S]]) { // mosaico sin costuras
-      g.save(); g.translate(x + ox, y + oy); g.rotate(a);
-      g.fillStyle = '#' + c.getHexString(THREE.SRGBColorSpace);
-      g.beginPath(); g.roundRect(-w / 2, -h / 2, w, h, 5); g.fill();
-      g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 2; g.stroke();
-      g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(-w / 2, h / 6, w, h / 3);
+    const sc = 120 + T.size * 150 * (0.7 + rand() * 0.5);
+    const x = rand() * S, y = rand() * S, a = rand() * Math.PI * 2;
+    const sx = sc * (0.85 + rand() * 0.3), sy = sc * (0.55 + rand() * 0.5); // escorzo: tela tumbada
+    const folds = [];
+    for (let k = 0, nf = 2 + Math.floor(rand() * 4); k < nf; k++) folds.push([rand() - 0.5, rand() - 0.5, rand() * Math.PI, 0.25 + rand() * 0.4]);
+    const path = (ctx) => {
+      ctx.beginPath();
+      outline.forEach(([px, py], j) => (j ? ctx.lineTo(px, -py) : ctx.moveTo(px, -py)));
+      ctx.closePath();
+    };
+    for (const [ox, oy] of [[0, 0], [S, 0], [-S, 0], [0, S], [0, -S], [S, S], [-S, -S], [S, -S], [-S, S]]) {
+      const X = x + ox, Y = y + oy;
+      if (X < -sc || X > S + sc || Y < -sc || Y > S + sc) continue;
+      // --- color ---
+      g.save(); g.translate(X, Y); g.rotate(a); g.scale(sx, sy);
+      g.shadowColor = 'rgba(0,0,0,0.55)'; g.shadowBlur = 16; g.shadowOffsetX = 5; g.shadowOffsetY = 7;
+      path(g); g.fillStyle = hex(c); g.fill();
+      g.shadowColor = 'transparent';
+      g.clip();
+      // volumen: luz arriba-izquierda, bordes que caen en sombra
+      const grd = g.createRadialGradient(-0.12, -0.14, 0.02, 0, 0, 0.6);
+      grd.addColorStop(0, 'rgba(255,255,255,0.22)'); grd.addColorStop(0.55, 'rgba(0,0,0,0)'); grd.addColorStop(1, 'rgba(0,0,0,0.42)');
+      g.fillStyle = grd; g.fillRect(-0.7, -0.7, 1.4, 1.4);
+      // pliegues: valle oscuro + cresta clara
+      for (const [fx, fy, fa, fl] of folds) {
+        g.save(); g.translate(fx * 0.5, fy * 0.5); g.rotate(fa);
+        g.lineCap = 'round';
+        g.strokeStyle = 'rgba(0,0,0,0.38)'; g.lineWidth = 0.05;
+        g.beginPath(); g.moveTo(-fl, 0); g.quadraticCurveTo(0, 0.08, fl, 0.02); g.stroke();
+        g.strokeStyle = 'rgba(255,255,255,0.16)'; g.lineWidth = 0.03;
+        g.beginPath(); g.moveTo(-fl, -0.045); g.quadraticCurveTo(0, 0.035, fl, -0.025); g.stroke();
+        g.restore();
+      }
+      // dobladillo y costura
+      path(g); g.lineWidth = 0.035; g.strokeStyle = 'rgba(0,0,0,0.3)'; g.stroke();
+      c2.copy(c).multiplyScalar(1.25);
+      g.setLineDash([0.02, 0.018]); path(g); g.lineWidth = 0.008; g.strokeStyle = hex(c2); g.stroke(); g.setLineDash([]);
       g.restore();
+      // --- altura ---
+      hg.save(); hg.translate(X, Y); hg.rotate(a); hg.scale(sx, sy);
+      const base = 40 + layer * 150;
+      const hgd = hg.createRadialGradient(0, 0, 0.02, 0, 0, 0.55);
+      hgd.addColorStop(0, `rgb(${base + 60},${base + 60},${base + 60})`); hgd.addColorStop(1, `rgb(${base},${base},${base})`);
+      path(hg); hg.fillStyle = hgd; hg.fill(); hg.clip();
+      for (const [fx, fy, fa, fl] of folds) {
+        hg.save(); hg.translate(fx * 0.5, fy * 0.5); hg.rotate(fa);
+        hg.lineCap = 'round'; hg.strokeStyle = 'rgba(0,0,0,0.5)'; hg.lineWidth = 0.06;
+        hg.beginPath(); hg.moveTo(-fl, 0); hg.quadraticCurveTo(0, 0.08, fl, 0.02); hg.stroke();
+        hg.restore();
+      }
+      hg.restore();
     }
   }
-  const t = new THREE.CanvasTexture(cv);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(5, 3);
-  t.anisotropy = 4;
-  PATCH_CACHE.set(key, t);
-  return t;
+  // fibra fina de tela encima de todo
+  const id = g.getImageData(0, 0, S, S), d = id.data;
+  const hd = hg.getImageData(0, 0, S, S).data;
+  const h = new Float32Array(S * S);
+  for (let p = 0, q = 0; q < S * S; p += 4, q++) {
+    const xx = q % S, yy = (q / S) | 0;
+    const w = ((xx >> 1) + (yy >> 1)) & 1 ? 1.04 : 0.96;
+    d[p] *= w; d[p + 1] *= w; d[p + 2] *= w;
+    h[q] = hd[p] / 255 * 0.9 + (w - 1) * 0.15;
+  }
+  g.putImageData(id, 0, 0);
+  const map = new THREE.CanvasTexture(cv);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const normalMap = new THREE.CanvasTexture(heightToNormal(h, S, 4));
+  for (const t of [map, normalMap]) {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(3, 2);
+    t.anisotropy = 8;
+  }
+  const res = { map, normalMap };
+  PATCH_CACHE.set(key, res);
+  return res;
 }
 
 /** Envoltorio de BatchedMesh con todas las geometrías de prendas registradas. */
@@ -188,8 +259,12 @@ export class MoundPile {
       p.setXYZ(i, _p.x * n * L, Math.pow(Math.max(0, 1 - r * r), 0.85) * n, _p.z * n * L);
     }
     coreGeo.computeVertexNormals();
-    const fab = cloneSet(fabric(13), 10, 5);
-    this.coreMat = new THREE.MeshStandardMaterial({ color: '#ffffff', map: patchTexture(mix, kind, seed, palette), normalMap: fab.normalMap, normalScale: new THREE.Vector2(1.2, 1.2), roughness: 1 });
+    const pt = patchTexture(mix, kind, seed, palette);
+    // ~1 prenda por metro sobre la superficie, sea cual sea el radio de la montaña
+    const ru = Math.max(4, Math.round(2 * Math.PI * r / 3)), rv = Math.max(2, Math.round(r * 1.2 / 3));
+    const cmap = pt.map.clone(), cnrm = pt.normalMap.clone();
+    cmap.repeat.set(ru, rv); cnrm.repeat.set(ru, rv);
+    this.coreMat = new THREE.MeshStandardMaterial({ color: '#cfc6b8', map: cmap, normalMap: cnrm, normalScale: new THREE.Vector2(1.1, 1.1), roughness: 1 });
     this.core = new THREE.Mesh(coreGeo, this.coreMat);
     this.core.castShadow = true;
     this.core.receiveShadow = true;

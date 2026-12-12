@@ -284,3 +284,21 @@ table.map input, table.map select { width: 100%; padding: 5px 6px; }
 .evt .n { font-weight: 800; }
 .evt small { margin-left: auto; color: var(--dim); }
 .adm .card h3 { margin-top: 0; }
+
+/* ---------- Escena de referencia (dirección artística) ---------- */
+.ref-overlay { position: fixed; inset: 0; pointer-events: none; z-index: 30; font-family: Inter, system-ui, sans-serif; color: #fff; }
+.ref-overlay button { pointer-events: auto; }
+.ref-top { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 2px;
+  background: rgba(10, 14, 22, 0.72); backdrop-filter: blur(8px); padding: 10px 22px; border-radius: 14px; border: 1px solid rgba(255,255,255,0.08); }
+.ref-top b { letter-spacing: 0.14em; font-size: 15px; color: #ffd23f; }
+.ref-top span { font-size: 12px; color: #9fb0c8; }
+.ref-bottom { position: absolute; bottom: 26px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; }
+.ref-bottom button { background: rgba(18, 24, 36, 0.85); color: #fff; border: 1px solid rgba(255,255,255,0.14); border-radius: 12px; padding: 10px 14px; font: 800 14px Inter, sans-serif; cursor: pointer; }
+.ref-bottom button:hover { background: rgba(40, 52, 76, 0.95); }
+.ref-bottom button.exit { background: #ff3b6b; border-color: #ff3b6b; }
+.ref-shot { min-width: 420px; background: rgba(10, 14, 22, 0.78); backdrop-filter: blur(8px); border-radius: 14px; padding: 8px 16px; border: 1px solid rgba(255,255,255,0.08); }
+.ref-shot small { color: #25f4ee; font-weight: 800; letter-spacing: 0.12em; font-size: 11px; }
+.ref-shot b { display: block; font-size: 16px; margin: 2px 0 6px; }
+.ref-shot .bar { height: 4px; background: rgba(255,255,255,0.1); border-radius: 4px; overflow: hidden; }
+.ref-shot .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #25f4ee, #ff3b6b); }
+.ref-hint { position: absolute; bottom: 6px; width: 100%; text-align: center; font-size: 11px; color: rgba(255,255,255,0.55); }
