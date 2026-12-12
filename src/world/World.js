@@ -40,9 +40,10 @@ export class World {
     scene.add(this.group);
     // cielo / fondo / niebla
     scene.background = new THREE.Color(theme.bg);
-    scene.fog = new THREE.Fog(theme.fog[0], theme.fog[1], theme.fog[2]);
-    this.r.renderer.toneMappingExposure = theme.exposure;
-    this.r.setBloom(theme.bloom[0], theme.bloom[1]);
+    // niebla suave (sólo profundidad, no "neblina"), y bloom reservado a lo emisivo
+    scene.fog = new THREE.Fog(theme.fog[0], theme.fog[1] * 1.6, theme.fog[2] * 1.8);
+    this.r.renderer.toneMappingExposure = theme.exposure * (theme.bright ? 0.82 : 0.95);
+    this.r.setBloom(theme.bloom[0] * 0.75, Math.max(0.93, theme.bloom[1]));
     this._sky();
     this._lights();
     this._shell();
@@ -103,7 +104,8 @@ export class World {
     this.sim.nav = { path: (a, b) => this.nav.path(a, b) };
     // interactuables
     this._registerInteractables();
-    // fusionar decoración estática
+    // fusionar decoración estática (lo animado queda fuera de la fusión)
+    for (const a of this.animated) if (a.obj?.userData) a.obj.userData.dynamic = true;
     const stats = batchStatic(this.staticGroup);
     this.batchStats = stats;
     this.lastRobotSync = 0;
@@ -118,7 +120,7 @@ export class World {
       side: THREE.BackSide, depthWrite: false, fog: false,
       uniforms: { top: { value: top }, bottom: { value: bottom }, horizon: { value: new THREE.Color(t.bg) } },
       vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-      fragmentShader: 'uniform vec3 top; uniform vec3 bottom; uniform vec3 horizon; varying vec3 vP; void main(){ float h = vP.y; vec3 c = h > 0.0 ? mix(horizon, top, pow(h, 0.6)) : mix(horizon, bottom, pow(-h, 0.4)); gl_FragColor = vec4(c, 1.0); #include <colorspace_fragment> }',
+      fragmentShader: 'uniform vec3 top; uniform vec3 bottom; uniform vec3 horizon; varying vec3 vP; void main(){ float h = vP.y; vec3 c = h > 0.0 ? mix(horizon, top, pow(h, 0.6)) : mix(horizon, bottom, pow(-h, 0.4)); gl_FragColor = vec4(c, 1.0);\n#include <colorspace_fragment>\n}',
     });
     this.sky = new THREE.Mesh(geo, m);
     this.sky.renderOrder = -10;
@@ -129,7 +131,9 @@ export class World {
     const t = this.theme;
     const hemi = new THREE.HemisphereLight(t.hemi[0], t.hemi[1], t.hemi[2]);
     this.group.add(hemi);
-    const sun = new THREE.DirectionalLight(t.sun[0], t.sun[1]);
+    // interior: el "sol" entra como luz cenital suavizada (claraboyas); el IBL se atenúa
+    this.r.scene.environmentIntensity = t.envIntensity ?? 0.35;
+    const sun = new THREE.DirectionalLight(t.sun[0], t.sun[1] * (t.openWalls ? 0.8 : 0.5));
     sun.position.set(...t.sun[2]);
     sun.castShadow = this.q.shadows;
     const s = Math.max(this.W, this.D) / 2 + 4;

@@ -26,7 +26,7 @@ export class Renderer {
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 1.0;
     r.shadowMap.enabled = this.q.shadows;
-    r.shadowMap.type = THREE.PCFSoftShadowMap;
+    r.shadowMap.type = THREE.PCFShadowMap;
     r.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.q.pixelRatio));
     container.appendChild(r.domElement);
     r.domElement.id = 'game-canvas';

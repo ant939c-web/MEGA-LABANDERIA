@@ -12,7 +12,7 @@
 import * as THREE from 'three';
 import { GARMENT_TYPES, buildMixTable, pickFromMix } from '../sim/garments.js';
 import { garmentLibrary } from './GarmentGeometry.js';
-import { fabric, rng } from './textures.js';
+import { fabric, rng, cloneSet } from './textures.js';
 
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
@@ -25,7 +25,7 @@ const _up = new THREE.Vector3(0, 1, 0);
 const _n = new THREE.Vector3();
 
 export const TINT = {
-  dirty: (c, r) => c.multiplyScalar(0.55 + r * 0.12).lerp(_tmpBrown, 0.22),
+  dirty: (c, r) => c.multiplyScalar(0.5 + r * 0.12).lerp(_tmpBrown, 0.3),
   sorted: (c, r) => c.multiplyScalar(0.62 + r * 0.1).lerp(_tmpBrown, 0.15),
   wet: (c) => c.multiplyScalar(0.72),
   dry: (c) => c,
@@ -52,6 +52,44 @@ export function garmentColor(type, kind, r, out = new THREE.Color(), palette = n
   out.set(pal[Math.floor(r * pal.length) % pal.length]);
   (TINT[kind] || TINT.dry)(out, (r * 7.13) % 1);
   return out;
+}
+
+/**
+ * Textura "retales": cientos de prendas pintadas con los colores del nivel.
+ * Cubre el núcleo de la montaña para que, incluso entre las prendas 3D,
+ * se lea como un amasijo de ropa (y no como una superficie lisa).
+ */
+const PATCH_CACHE = new Map();
+export function patchTexture(mix, kind = 'dirty', seed = 1) {
+  const key = JSON.stringify(mix) + kind + seed;
+  if (PATCH_CACHE.has(key)) return PATCH_CACHE.get(key);
+  const S = 512;
+  const cv = document.createElement('canvas'); cv.width = cv.height = S;
+  const g = cv.getContext('2d');
+  const rand = rng(seed * 97 + 5);
+  const table = buildMixTable(mix);
+  const c = new THREE.Color();
+  g.fillStyle = '#3b3128'; g.fillRect(0, 0, S, S);
+  for (let i = 0; i < 900; i++) {
+    const type = pickFromMix(table, rand());
+    garmentColor(type, kind, rand(), c);
+    const x = rand() * S, y = rand() * S, w = 14 + rand() * 46, h = 8 + rand() * 26, a = rand() * Math.PI;
+    for (const [ox, oy] of [[0, 0], [S, 0], [-S, 0], [0, S], [0, -S]]) { // mosaico sin costuras
+      g.save(); g.translate(x + ox, y + oy); g.rotate(a);
+      g.fillStyle = '#' + c.getHexString(THREE.SRGBColorSpace);
+      g.beginPath(); g.roundRect(-w / 2, -h / 2, w, h, 5); g.fill();
+      g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 2; g.stroke();
+      g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(-w / 2, h / 6, w, h / 3);
+      g.restore();
+    }
+  }
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(5, 3);
+  t.anisotropy = 4;
+  PATCH_CACHE.set(key, t);
+  return t;
 }
 
 /** Envoltorio de BatchedMesh con todas las geometrías de prendas registradas. */
@@ -141,12 +179,14 @@ export class MoundPile {
     const p = coreGeo.attributes.position;
     for (let i = 0; i < p.count; i++) {
       _p.fromBufferAttribute(p, i);
-      const n = 1 + (Math.sin(_p.x * 7 + seed) * Math.cos(_p.z * 6) * 0.06) + Math.sin(_p.x * 17 + _p.z * 13) * 0.03;
-      p.setXYZ(i, _p.x * n, _p.y * n, _p.z * n);
+      // mismo perfil que heightAt(): las prendas de la superficie quedan siempre por encima
+      const r = Math.min(1, Math.hypot(_p.x, _p.z));
+      const n = 1 + (Math.sin(_p.x * 7 + seed) * Math.cos(_p.z * 6) * 0.04) + Math.sin(_p.x * 17 + _p.z * 13) * 0.02;
+      p.setXYZ(i, _p.x * n, Math.pow(Math.max(0, 1 - r * r), 0.85) * n, _p.z * n);
     }
     coreGeo.computeVertexNormals();
-    const fab = fabric(13);
-    this.coreMat = new THREE.MeshStandardMaterial({ color: coreColor, map: fab.map, normalMap: fab.normalMap, roughness: 1 });
+    const fab = cloneSet(fabric(13), 10, 5);
+    this.coreMat = new THREE.MeshStandardMaterial({ color: '#ffffff', map: patchTexture(mix, kind, seed), normalMap: fab.normalMap, normalScale: new THREE.Vector2(1.2, 1.2), roughness: 1 });
     this.core = new THREE.Mesh(coreGeo, this.coreMat);
     this.core.castShadow = true;
     this.core.receiveShadow = true;

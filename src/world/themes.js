@@ -75,7 +75,7 @@ export const THEMES = {
     },
   },
   // ------------------------------------------------------------------ 2
-  hotel: {
+  hotel: { bright: true,
     floor: () => T.tiles('#f1ece2', '#b9a98a', 6, 21, { marble: true, alt: '#e3d8c4', gloss: true }), floorRepeat: 5,
     wall: () => T.plaster('#efe2c8', 22), wallRepeat: 6,
     ceiling: '#f3ead7', trim: '#c9a227',
@@ -118,7 +118,7 @@ export const THEMES = {
     },
   },
   // ------------------------------------------------------------------ 3
-  hospital: {
+  hospital: { bright: true,
     floor: () => T.tiles('#e9eef0', '#b5c2c7', 10, 31, { alt: '#dce6ea', gloss: true }), floorRepeat: 6,
     wall: () => T.tiles('#f4f8f9', '#cfd9dc', 8, 32), wallRepeat: 4,
     ceiling: '#eef3f5', trim: '#2fb3a5',
@@ -193,7 +193,7 @@ export const THEMES = {
     },
   },
   // ------------------------------------------------------------------ 5
-  polar: {
+  polar: { bright: true,
     floor: () => T.ice('#cfeaff', 51), floorRepeat: 8,
     wall: () => T.paintedMetal('#dfe8f0', 52, 0.15), wallRepeat: 8,
     ceiling: '#9fb3c4', trim: '#ff4d4d',
