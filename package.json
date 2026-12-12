@@ -1,0 +1,23 @@
+{
+  "name": "mega-lavanderia-3d",
+  "version": "1.0.0",
+  "private": true,
+  "description": "MEGA LAVANDERÍA 3D - juego interactivo 3D para TikTok LIVE",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "bridge": "node server/bridge.js",
+    "start": "node server/bridge.js --serve",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "three": "^0.187.0",
+    "tiktok-live-connector": "^2.6.0",
+    "ws": "^8.23.2"
+  },
+  "devDependencies": {
+    "vite": "^8.4.2"
+  }
+}

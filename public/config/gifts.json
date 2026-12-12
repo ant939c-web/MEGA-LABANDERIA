@@ -1,0 +1,32 @@
+{
+  "_comentario": "Mapa regalo -> acción. 'match' acepta nombres (sin distinguir mayúsculas) o IDs de regalo. 'amount' se multiplica por la cantidad de regalos. Acciones: wash, add_clothes, truck_underwear, activate_washers, boost_dryers, boost_washers, auto_fold, spawn_robot, complete_tasks, coins, celebrate.",
+  "gifts": [
+    { "match": ["Rose", "Rosa", "5655"], "action": "wash", "amount": 500, "label": "Lava 500 prendas" },
+    { "match": ["TikTok"], "action": "add_clothes", "amount": 1500, "label": "+1.500 prendas sucias" },
+    { "match": ["GG"], "action": "spawn_robot", "count": 1, "seconds": 60, "label": "Robot ayudante (60 s)" },
+    { "match": ["Ice Cream Cone", "Cono de helado", "Helado"], "action": "boost_dryers", "multiplier": 2, "seconds": 30, "label": "Secadoras x2 (30 s)" },
+    { "match": ["Heart Me", "Corazón"], "action": "wash", "amount": 300, "label": "Lava 300 prendas" },
+    { "match": ["Finger Heart", "Corazón con dedos"], "action": "activate_washers", "label": "¡Activa TODAS las lavadoras!" },
+    { "match": ["Perfume"], "action": "boost_dryers", "multiplier": 3, "seconds": 60, "label": "Secadoras x3 (60 s)" },
+    { "match": ["Doughnut", "Dona", "Donut"], "action": "auto_fold", "amount": 5000, "seconds": 30, "label": "Dobla 5.000 prendas" },
+    { "match": ["Hand Hearts", "Corazones con manos"], "action": "spawn_robot", "count": 3, "seconds": 120, "label": "3 robots (2 min)" },
+    { "match": ["Confetti", "Confeti"], "action": "complete_tasks", "label": "Completa todas las tareas" },
+    { "match": ["Sunglasses", "Gafas de sol"], "action": "wash", "amount": 25000, "label": "Lava 25.000 prendas" },
+    { "match": ["Corgi"], "action": "truck_underwear", "amount": 25000, "label": "🚛 CAMIÓN DE CALZONCILLOS (+25.000)" },
+    { "match": ["Money Gun", "Pistola de dinero"], "action": "truck_underwear", "amount": 50000, "label": "🚛 CAMIÓN GIGANTE (+50.000)" },
+    { "match": ["Galaxy", "Galaxia"], "action": "wash", "amount": 100000, "label": "Lava 100.000 prendas" },
+    { "match": ["Lion", "León"], "action": "truck_underwear", "amount": 250000, "label": "🚛 MEGA CAMIÓN (+250.000)" },
+    { "match": ["Universe", "Universo"], "action": "wash", "amount": 500000, "label": "¡Lava MEDIO MILLÓN!" }
+  ],
+  "default_gift": { "action": "wash", "amountPerDiamond": 100, "label": "Lava {n} prendas" },
+  "likes": { "every": 300, "action": "wash", "amount": 200, "label": "Likes: lava 200" },
+  "follow": { "action": "spawn_robot", "count": 1, "seconds": 30, "label": "Robot de bienvenida (30 s)" },
+  "share": { "action": "add_clothes", "amount": 2000, "label": "+2.000 prendas sucias" },
+  "subscribe": { "action": "truck_underwear", "amount": 30000, "label": "🚛 Camión de suscriptor" },
+  "chat_commands": {
+    "enabled": false,
+    "cooldownSeconds": 30,
+    "commands": { "!lavar": { "action": "wash", "amount": 50 } }
+  },
+  "limits": { "maxTruckQueue": 12, "maxActionsPerSecond": 400 }
+}
