@@ -19,7 +19,7 @@ export function mat(key, params) {
 // Reflejos: los metales y superficies pintadas usan el mapa de entorno a
 // intensidad completa (el resto de la escena lo atenúa para no lavar el color).
 let ENV = null;
-const ENV_K = 0.42;
+const ENV_K = 0.28;
 const SHINY = { steel: 0.7, darkSteel: 0.7, chrome: 1.0, gold: 1.1, brass: 1.0, copper: 1.0, glass: 1.2, whitePlastic: 0.6 };
 const PENDING = new Map(); // materiales creados antes de conocer el entorno
 export function setEnvMap(tex) {
@@ -57,7 +57,7 @@ export const M = {
   leaf: () => mat('leaf', { color: '#2f7a35', metalness: 0, roughness: 0.75, side: THREE.DoubleSide }),
   trunk: () => mat('trunk', { color: '#6b4a2b', metalness: 0, roughness: 0.9 }),
   pot: () => mat('pot', { color: '#b0603a', metalness: 0, roughness: 0.8 }),
-  glass: () => mat('glass', { physical: { color: '#cfe9ff', metalness: 0, roughness: 0.04, transparent: true, opacity: 0.28, depthWrite: false, clearcoat: 1, clearcoatRoughness: 0.03 } }),
+  glass: () => mat('glass', { physical: { color: '#cfe9ff', metalness: 0, roughness: 0.1, transparent: true, opacity: 0.28, depthWrite: false, clearcoat: 0.3, clearcoatRoughness: 0.2 } }),
   emissive: (color, intensity = 2) => mat(`emis:${color}:${intensity}`, { color: '#000000', emissive: color, emissiveIntensity: intensity, toneMapped: true }),
   color: (color, rough = 0.6, metal = 0) => mat(`c:${color}:${rough}:${metal}`, { color, roughness: rough, metalness: metal }),
   hazard: () => {

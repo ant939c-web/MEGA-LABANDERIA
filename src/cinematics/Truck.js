@@ -13,7 +13,7 @@ export class TruckModel {
     this.scale = scale;
     const body = this.body = new THREE.Group();
     this.root.add(body);
-    const paint = new THREE.MeshPhysicalMaterial({ color, metalness: 0.6, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.1 });
+    const paint = new THREE.MeshPhysicalMaterial({ color, metalness: 0.4, roughness: 0.45, clearcoat: 0.3, clearcoatRoughness: 0.4 });
     const chrome = M.chrome();
     const dark = M.color('#1b1d21', 0.6, 0.3);
     // Convención: el frente de la cabina mira hacia +z local; la parte trasera del remolque hacia -z.
@@ -62,7 +62,7 @@ export class TruckModel {
     cabBody.position.set(0, 2.6, 0.6); cabBody.castShadow = true; cab.add(cabBody);
     const hood = new THREE.Mesh(new RoundedBoxGeometry(2.8, 1.4, 1.8, 3, 0.2), paint);
     hood.position.set(0, 1.85, 2.6); hood.castShadow = true; cab.add(hood);
-    const glass = new THREE.MeshPhysicalMaterial({ color: '#1a2a3a', metalness: 0.2, roughness: 0.05, clearcoat: 1 });
+    const glass = new THREE.MeshPhysicalMaterial({ color: '#1a2a3a', metalness: 0.2, roughness: 0.15, clearcoat: 0.3 });
     const ws = box(2.6, 1.1, 0.05, glass, { y: 3.2, z: 2.02, cast: false }); ws.rotation.x = -0.15; cab.add(ws);
     for (const s of [-1, 1]) cab.add(box(0.05, 0.9, 1.5, glass, { x: s * 1.51, y: 3.2, z: 0.9, cast: false }));
     // parrilla cromada y parachoques

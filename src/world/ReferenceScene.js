@@ -68,8 +68,8 @@ export class ReferenceScene {
     s.environmentIntensity = 0.42;
     setEnvMap(this.r.envMap);
     this.r.renderer.toneMappingExposure = 0.98;
-    this.r.setBloom(0.3, 0.96);
-    this.r.setGrade({ sat: 1.14, contrast: 1.06, vignette: 0.3, split: 0.07 });
+    this.r.setBloom(0.12, 0.98);
+    this.r.setGrade({ sat: 1.05, contrast: 1.03, vignette: 0.24, split: 0.04 });
   }
 
   _stage() {
@@ -78,7 +78,7 @@ export class ReferenceScene {
     this.H = H;
     // suelo de hormigón pulido con reflejos suaves
     const conc = cloneSet(T.concrete('#8c8c88', 3), 6, 4.5);
-    const floorMat = applyShine(new THREE.MeshPhysicalMaterial({ map: conc.map, normalMap: conc.normalMap, normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.55, clearcoat: 0.45, clearcoatRoughness: 0.35 }), 0.6);
+    const floorMat = applyShine(new THREE.MeshPhysicalMaterial({ map: conc.map, normalMap: conc.normalMap, normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.75, clearcoat: 0.1, clearcoatRoughness: 0.5 }), 0.4);
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), floorMat);
     floor.rotation.x = -PI / 2; floor.receiveShadow = true; g.add(floor);
     // pasillo de seguridad pintado

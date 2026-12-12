@@ -114,7 +114,7 @@ export class Renderer {
   }
 
   /** Ajustes de gradación por nivel (siempre dentro del mismo estilo). */
-  setGrade({ sat = 1.14, contrast = 1.06, vignette = 0.28, split = 0.07 } = {}) {
+  setGrade({ sat = 1.05, contrast = 1.03, vignette = 0.24, split = 0.04 } = {}) {
     const u = this.grade.uniforms;
     u.uSat.value = sat; u.uContrast.value = contrast; u.uVignette.value = vignette; u.uSplit.value = split;
   }

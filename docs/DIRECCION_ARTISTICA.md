@@ -9,7 +9,7 @@
 ## 1. Principios
 
 1. **Volumen antes que detalle.** Cada objeto se lee por su luz y su sombra (luz clave, contraluz, oclusión) antes que por su textura.
-2. **Materiales creíbles, color con intención.** Tela mate con brillo de fibra (*sheen*), metal con reflejos, pintura con barniz, cristal transparente. La saturación sube un 14 % en la gradación final y nunca se aplica a mano en las texturas.
+2. **Materiales creíbles, color con intención.** Tela mate con brillo de fibra (*sheen*), metal con reflejos, pintura con barniz, cristal transparente. La gradación final es sutil (saturación +5 %): el aspecto debe ser **natural, sin brillos exagerados**.
 3. **Luz motivada.** Cada luz tiene una fuente visible: ventanales, claraboyas, lámparas, neones o pantallas.
 4. **Todo se mueve.** Nada está totalmente quieto: máquinas que vibran, cintas que avanzan, prendas que caen y rebotan, luces que parpadean, partículas de polvo y espuma.
 5. **Coherencia.** Las mismas reglas de material, luz y paleta en los 10 niveles. Lo que cambia por nivel es la decoración y el matiz del color (sección 7), nunca el estilo.
@@ -37,21 +37,21 @@ Ropa: cada tipo de prenda tiene su paleta en `src/sim/garments.js`. La ropa **su
 | Contraluz | `DirectionalLight` fría opuesta a la clave; separa las siluetas del fondo | `#8FB8FF` (o el color ambiental del nivel), 0.55–0.65 |
 | Relleno | `HemisphereLight` (cielo cálido / suelo oscuro) + ambiente muy bajo | 0.4–0.55 / 0.08–0.14 |
 | Prácticas | Lámparas, neones y pantallas emisivas con `PointLight` de caída física (decay 2), como máximo 10 | 9–14 |
-| IBL | `RoomEnvironment` (PMREM) **atenuado** (`ENV_K = 0.42` en `props.js`) | metales 0.7–1.0, barniz 0.4–0.6, cristal 1.2–1.6 (antes del factor) |
+| IBL | `RoomEnvironment` (PMREM) **atenuado** (`ENV_K = 0.28` en `props.js`) | metales 0.7–1.0, barniz 0.4–0.6, cristal 1.2–1.6 (antes del factor) |
 | Oclusión ambiental | GTAO (calidad alta) + AO por vértice en cada prenda | mezcla 0.85 |
 
-**Postproceso** (`src/render/Renderer.js`, en este orden): render → GTAO → manos → bloom (solo lo emisivo: umbral ≥ 0.93, fuerza 0.25–0.4) → salida ACES → gradación (`GradeShader`: saturación 1.14, contraste 1.06, *split-tone* frío/cálido 0.07, viñeta 0.28) → SMAA.
+**Postproceso** (`src/render/Renderer.js`, en este orden): render → GTAO → manos → bloom muy suave (solo luces reales: umbral ≥ 0.97, fuerza 0.1–0.35) → salida ACES → gradación (`GradeShader`: saturación 1.05, contraste 1.03, *split-tone* frío/cálido 0.04, viñeta 0.24) → SMAA.
 
-**Prohibido:** bloom con umbral menor de 0.9 (lava la imagen); luces puntuales con decay < 1.5 cerca de superficies barnizadas (manchas quemadas); entorno a intensidad completa sobre barniz (reflejos blancos en ángulos rasantes).
+**Prohibido:** brillos sobresalientes; bloom con umbral menor de 0.97 (lava la imagen); luces puntuales con decay < 1.5 cerca de superficies barnizadas (manchas quemadas); entorno a intensidad completa sobre barniz (reflejos blancos en ángulos rasantes).
 
 ## 4. Materiales
 
 | Familia | Material | Claves |
 |---|---|---|
-| Tela (prendas, uniforme) | `MeshPhysicalMaterial` + textura `cloth()` (trama, pliegues, pelusa, dobladillo y costura) | rugosidad 0.82–0.86, *sheen* 0.6–0.8, normal 0.6–0.9, doble cara |
+| Tela (prendas, uniforme) | `MeshPhysicalMaterial` + textura `cloth()` (trama, pliegues, pelusa, dobladillo y costura) | rugosidad 0.9–0.93, *sheen* ≤ 0.25 (tela mate), normal 0.6–0.9, doble cara |
 | Metal | estándar con `envMap` | acero (metalness 0.95, rugosidad 0.24), cromo, latón, cobre |
-| Pintura industrial | `MeshPhysicalMaterial` con barniz (*clearcoat*) | metalness ≤ 0.1, clearcoat 0.55–0.9, rugosidad del barniz 0.1–0.3 |
-| Cristal | físico transparente | opacidad 0.24, clearcoat 1, rugosidad 0.03 |
+| Pintura industrial | `MeshPhysicalMaterial` satinada | metalness ≤ 0.15, rugosidad 0.48–0.58, clearcoat ≤ 0.2 |
+| Cristal | físico transparente | opacidad 0.24, clearcoat 0.4, rugosidad 0.08 |
 | Agua | shader propio (nivel, agitación, espuma) | color `#3FA4FF` (lava y neón tienen su propio color) |
 | Espuma | `InstancedMesh` de icosferas deformadas | emisivo azulado suave 0.18, se funde al desaparecer |
 | Suelos | hormigón / baldosa con normal + barniz ligero | clearcoat ≤ 0.45 |

@@ -42,8 +42,8 @@ export function garmentMaterial() {
   const nrm = f.normalMap.clone(); nrm.needsUpdate = true; nrm.repeat.set(1, 1);
   SHARED_MAT = new THREE.MeshPhysicalMaterial({
     map, normalMap: nrm, normalScale: new THREE.Vector2(0.9, 0.9),
-    roughness: 0.86, metalness: 0, side: THREE.DoubleSide, vertexColors: true,
-    sheen: 0.7, sheenRoughness: 0.55, sheenColor: new THREE.Color('#ffffff'),
+    roughness: 0.93, metalness: 0, side: THREE.DoubleSide, vertexColors: true,
+    sheen: 0.25, sheenRoughness: 0.8, sheenColor: new THREE.Color('#bfbfbf'),
   });
   return SHARED_MAT;
 }

@@ -22,16 +22,16 @@ export const DOOR_H = 8.5;
 // misma gradación base, con matiz de saturación/contraste/tono propio y un
 // contraluz con el color ambiental del escenario.
 const LEVEL_GRADE = {
-  barrio: { sat: 1.14, contrast: 1.06, split: 0.07 },
-  hotel: { sat: 1.1, contrast: 1.05, split: 0.06 },
-  hospital: { sat: 1.06, contrast: 1.04, split: 0.04 },
-  fabrica: { sat: 1.08, contrast: 1.1, split: 0.08 },
-  polar: { sat: 1.05, contrast: 1.05, split: 0.03 },
-  tropical: { sat: 1.2, contrast: 1.06, split: 0.08 },
-  espacial: { sat: 1.12, contrast: 1.08, split: 0.05 },
-  castillo: { sat: 1.1, contrast: 1.08, split: 0.1 },
-  neon: { sat: 1.22, contrast: 1.1, vignette: 0.34, split: 0.05 },
-  volcan: { sat: 1.18, contrast: 1.1, vignette: 0.32, split: 0.1 },
+  barrio: { sat: 1.05, contrast: 1.03, split: 0.04 },
+  hotel: { sat: 1.04, contrast: 1.03, split: 0.04 },
+  hospital: { sat: 1.02, contrast: 1.02, split: 0.02 },
+  fabrica: { sat: 1.03, contrast: 1.05, split: 0.05 },
+  polar: { sat: 1.01, contrast: 1.03, split: 0.02 },
+  tropical: { sat: 1.08, contrast: 1.03, split: 0.05 },
+  espacial: { sat: 1.05, contrast: 1.04, split: 0.03 },
+  castillo: { sat: 1.04, contrast: 1.04, split: 0.06 },
+  neon: { sat: 1.1, contrast: 1.05, vignette: 0.3, split: 0.03 },
+  volcan: { sat: 1.08, contrast: 1.05, vignette: 0.3, split: 0.06 },
 };
 const LEVEL_RIM = { polar: '#a8d4ff', volcan: '#ff9a5a', neon: '#ff4fd8', espacial: '#7fd0ff', castillo: '#ffb070', tropical: '#a0e8ff', hospital: '#cfe8ff' };
 
@@ -156,7 +156,7 @@ export class World {
     // niebla suave (sólo profundidad, no "neblina"), y bloom reservado a lo emisivo
     scene.fog = new THREE.Fog(theme.fog[0], theme.fog[1] * 1.6, theme.fog[2] * 1.8);
     this.r.renderer.toneMappingExposure = theme.exposure * (theme.bright ? 0.82 : 0.95);
-    this.r.setBloom(theme.bloom[0] * 0.75, Math.max(0.93, theme.bloom[1]));
+    this.r.setBloom(theme.bloom[0] * 0.35, Math.max(0.97, theme.bloom[1])); // brillo natural: sólo las luces reales resplandecen
     scene.environmentIntensity = theme.envIntensity ?? 0.35;
     setEnvMap(this.r.envMap);
     this.r.setGrade(theme.grade || LEVEL_GRADE[this.level.theme] || {});

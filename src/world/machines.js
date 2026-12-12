@@ -17,11 +17,11 @@ export function makeStyle(theme) {
   const s = theme.machine;
   const pm = paintedMetal(s.body, 70, 0.15);
   const trim = { steel: M.steel, gold: M.gold, brass: M.brass, chrome: M.chrome, darkSteel: M.darkSteel }[s.trim] || M.steel;
-  // pintura industrial con barniz (clearcoat): brillos y reflejos nítidos
+  // pintura industrial satinada: reflejos suaves y naturales
   return {
-    body: applyShine(new THREE.MeshPhysicalMaterial({ color: '#dedede', map: pm.map, normalMap: pm.normalMap, normalScale: new THREE.Vector2(0.4, 0.4), roughness: 0.45, metalness: 0.05, clearcoat: 0.55, clearcoatRoughness: 0.3 }), 0.4),
-    panel: applyShine(new THREE.MeshPhysicalMaterial({ color: s.panel, roughness: 0.38, metalness: 0.2, clearcoat: 0.6, clearcoatRoughness: 0.2 }), 0.55),
-    accent: applyShine(new THREE.MeshPhysicalMaterial({ color: s.accent, roughness: 0.32, metalness: 0.1, clearcoat: 0.9, clearcoatRoughness: 0.1 }), 0.6),
+    body: applyShine(new THREE.MeshPhysicalMaterial({ color: '#dedede', map: pm.map, normalMap: pm.normalMap, normalScale: new THREE.Vector2(0.4, 0.4), roughness: 0.58, metalness: 0.05, clearcoat: 0.15, clearcoatRoughness: 0.5 }), 0.35),
+    panel: applyShine(new THREE.MeshPhysicalMaterial({ color: s.panel, roughness: 0.55, metalness: 0.15, clearcoat: 0.1, clearcoatRoughness: 0.5 }), 0.4),
+    accent: applyShine(new THREE.MeshPhysicalMaterial({ color: s.accent, roughness: 0.48, metalness: 0.1, clearcoat: 0.2, clearcoatRoughness: 0.45 }), 0.45),
     trim: trim(),
     glow: s.glow,
     raw: s,
@@ -161,7 +161,7 @@ export class WasherModel {
     this.hinge.position.set(-0.86, 1.31, 1.2);
     const door = new THREE.Group(); door.position.x = 0.86; this.hinge.add(door);
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.11, 16, 48), style.trim); ring.castShadow = true; door.add(ring);
-    const glass = new THREE.Mesh(new THREE.SphereGeometry(1.3, 40, 8, 0, PI * 2, 0, 0.545), applyShine(new THREE.MeshPhysicalMaterial({ color: '#cfe8ff', transparent: true, opacity: 0.24, roughness: 0.03, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.02, depthWrite: false }), 1.6));
+    const glass = new THREE.Mesh(new THREE.SphereGeometry(1.3, 40, 8, 0, PI * 2, 0, 0.545), applyShine(new THREE.MeshPhysicalMaterial({ color: '#cfe8ff', transparent: true, opacity: 0.24, roughness: 0.08, metalness: 0, clearcoat: 0.4, clearcoatRoughness: 0.15, depthWrite: false }), 0.8));
     glass.rotation.x = PI / 2; glass.position.z = -1.3 + 0.24; glass.renderOrder = 3; door.add(glass);
     door.add(box(0.12, 0.3, 0.12, M.black(), { x: 0.82, z: 0.06 }));
     this.ledMat = new THREE.MeshBasicMaterial({ color: '#4fc3ff', toneMapped: false });
