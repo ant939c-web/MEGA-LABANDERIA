@@ -17,20 +17,21 @@ export const DEFAULT_SETTINGS = {
 
 export const ACHIEVEMENTS = [
   { id: 'first_wash', icon: '🫧', name: 'Primer lavado', desc: 'Completa tu primer ciclo de lavado.', test: (p, s) => s.washCycles >= 1 },
-  { id: 'k10', icon: '🧺', name: 'Diez mil limpias', desc: 'Almacena 10.000 prendas en total.', test: (p) => p.totals.stored >= 10000 },
-  { id: 'k100', icon: '🏆', name: 'Cien mil limpias', desc: 'Almacena 100.000 prendas en total.', test: (p) => p.totals.stored >= 100000 },
-  { id: 'million', icon: '👑', name: '¡EL MILLÓN!', desc: 'Lava un millón de prendas en total.', test: (p) => p.totals.stored >= 1000000 },
+  { id: 'k10', icon: '🧺', name: 'Diez mil lavadas', desc: 'Lava 10.000 prendas en total.', test: (p) => p.totals.washed >= 10000 },
+  { id: 'k100', icon: '🏆', name: 'Cien mil lavadas', desc: 'Lava 100.000 prendas en total.', test: (p) => p.totals.washed >= 100000 },
+  { id: 'million', icon: '👑', name: '¡EL MILLÓN!', desc: 'Lava un millón de prendas en total.', test: (p) => p.totals.washed >= 1000000 },
+  { id: 'mountain', icon: '🏔️', name: 'Escalador de montañas', desc: 'Despeja 10 montones de ropa en un nivel.', test: (p, s) => s.pilesCleared >= 10 },
+  { id: 'belt5k', icon: '🛤️', name: 'Maestro de la cinta', desc: 'Recoge 5.000 prendas de la cinta en un nivel.', test: (p, s) => s.beltPicked >= 5000 },
   { id: 'truck1', icon: '🚛', name: 'Llegó el camión', desc: 'Recibe tu primer cargamento de calzoncillos.', test: (p) => p.totals.trucks >= 1 },
   { id: 'truck10', icon: '🩲', name: 'Rey de los calzoncillos', desc: 'Recibe 10 camiones de calzoncillos.', test: (p) => p.totals.trucks >= 10 },
+  { id: 'foam', icon: '🫧', name: '¡Qué espumazo!', desc: 'Sobrevive a una explosión de espuma.', test: (p, s) => s.foams >= 1 },
   { id: 'robot1', icon: '🤖', name: 'Mano de obra robótica', desc: 'Ten 5 robots trabajando a la vez.', test: (p, s, g) => g.robotsNow >= 5 },
   { id: 'gift100', icon: '🎁', name: 'Comunidad generosa', desc: 'Recibe 100 regalos de seguidores.', test: (p) => p.totals.gifts >= 100 },
   { id: 'gift1000', icon: '💎', name: 'Lluvia de regalos', desc: 'Recibe 1.000 regalos de seguidores.', test: (p) => p.totals.gifts >= 1000 },
-  { id: 'fold10k', icon: '👕', name: 'Doblador profesional', desc: 'Dobla 10.000 prendas en un nivel.', test: (p, s) => s.folded >= 10000 },
-  { id: 'sort10k', icon: '🎨', name: 'Ojo para el color', desc: 'Clasifica 10.000 prendas en un nivel.', test: (p, s) => s.sorted >= 10000 },
+  { id: 'vehicle', icon: '🚜', name: 'Conductor profesional', desc: 'Desbloquea el vehículo de carga.', test: (p, s, g) => g.transport >= 4 },
   { id: 'level1', icon: '⭐', name: 'Barrio impecable', desc: 'Completa el nivel 1 (toda la ropa lavada).', test: (p) => !!p.levels[0]?.cleared },
   { id: 'unlock5', icon: '🧭', name: 'Explorador', desc: 'Desbloquea el nivel 5.', test: (p) => p.unlocked >= 4 },
   { id: 'unlock10', icon: '🌋', name: 'Rumbo al volcán', desc: 'Desbloquea el nivel 10.', test: (p) => p.unlocked >= 9 },
-  { id: 'rich', icon: '💰', name: 'Empresario', desc: 'Gana 100.000 monedas en total.', test: (p) => p.totals.coins >= 100000 },
   { id: 'marathon', icon: '⏱️', name: 'Directo maratoniano', desc: 'Juega 2 horas en total.', test: (p) => p.totals.playTime >= 7200 },
 ];
 
@@ -39,11 +40,12 @@ function fresh() {
     v: 1,
     unlocked: 0,
     levels: {},
-    totals: { stored: 0, washed: 0, trucks: 0, truckClothes: 0, gifts: 0, diamonds: 0, coins: 0, playTime: 0, sessions: 0, likes: 0, follows: 0 },
+    totals: { washed: 0, trucks: 0, truckClothes: 0, gifts: 0, diamonds: 0, coins: 0, playTime: 0, sessions: 0, likes: 0, follows: 0 },
     records: { biggestTruck: 0, biggestTruckBy: '', mostGiftsSession: 0, fastestClear: {}, topGifters: {} },
     achievements: {},
     settings: { ...DEFAULT_SETTINGS },
     lastLevel: 0,
+    rankings: null,
   };
 }
 
@@ -71,7 +73,7 @@ export class Profile {
   }
 
   get settings() { return this.data.settings; }
-  levelData(i) { return (this.data.levels[i] ||= { state: null, cleared: false, bestTime: null, objectives: 0, bestStored: 0 }); }
+  levelData(i) { return (this.data.levels[i] ||= { state: null, cleared: false, bestTime: null, objectives: 0, bestWashed: 0 }); }
   isUnlocked(i) { return this.data.settings.unlockAll || i <= this.data.unlocked; }
 
   /** Registra un donador en el ranking histórico (acotado). */

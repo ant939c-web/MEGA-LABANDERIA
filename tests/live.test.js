@@ -5,6 +5,7 @@ import { EventRouter, DedupCache } from '../src/live/EventRouter.js';
 import { StreakTracker, fromConnector, sanitizeEvent, cleanText } from '../src/live/normalize.js';
 import { LaundrySim } from '../src/sim/LaundrySim.js';
 import { LEVELS } from '../src/sim/levels.js';
+import { Rankings } from '../src/live/Rankings.js';
 
 const config = JSON.parse(readFileSync(new URL('../public/config/gifts.json', import.meta.url)));
 const gift = (id, name, count = 1, diamonds = 1, user = 'fan') => ({
@@ -91,11 +92,11 @@ test('estrés: 20.000 eventos sobre la simulación con contador exacto', () => {
       switch (a.type) {
         case 'wash': washRequested += a.amount; sim.washInstant(a.amount); break;
         case 'add_clothes': case 'truck_underwear': expectedAdded += a.amount; sim.addClothes(a.amount, { truck: a.type === 'truck_underwear' }); break;
-        case 'activate_washers': sim.activateWashers(); break;
-        case 'boost_dryers': sim.boostDryers(a.multiplier, a.seconds); break;
-        case 'auto_fold': sim.autoFold(a.amount, a.seconds); break;
+        case 'conveyor_drop': expectedAdded += a.amount; sim.addToBelt(a.amount); break;
+        case 'foam_explosion': expectedAdded += a.amount; sim.foamExplosion(a.amount, a.user.nickname); break;
+        case 'activate_washers': sim.finishCycles(); break;
+        case 'boost_washers': sim.boostWashers(a.multiplier, a.seconds); break;
         case 'spawn_robot': sim.spawnRobots(a.count, a.seconds, a.user.nickname); break;
-        case 'complete_tasks': sim.completeTasks(); break;
         default: break;
       }
     },
@@ -119,4 +120,34 @@ test('estrés: 20.000 eventos sobre la simulación con contador exacto', () => {
   assert.ok(r.stats.duplicates > 1000);
   assert.ok(ms < 8000, `demasiado lento: ${ms}ms`);
   assert.ok(r.top(5).length === 5);
+});
+
+test('eventos desactivados en el panel no generan acciones; configs antiguas se traducen', () => {
+  const actions = [];
+  const cfg = JSON.parse(JSON.stringify(config));
+  cfg.events.truck_underwear = false;
+  cfg.gifts.push({ match: ['Viejo'], action: 'boost_dryers', multiplier: 2, seconds: 10 });
+  const r = new EventRouter(cfg, { onAction: (a) => actions.push(a) });
+  r.ingest(gift('x1', 'Corgi'));
+  assert.equal(actions.length, 0);
+  r.ingest(gift('x2', 'Viejo'));
+  assert.equal(actions[0].type, 'boost_washers');
+});
+
+test('clasificaciones: posiciones, subidas y nuevo líder', () => {
+  const rk = new Rankings();
+  const u = (id) => ({ uniqueId: id, nickname: id.toUpperCase() });
+  let r = rk.credit('sent', u('ana'), 5000);
+  assert.equal(r.after, 1); assert.ok(r.newLeader);
+  rk.credit('sent', u('ben'), 3000);
+  r = rk.credit('sent', u('ben'), 4000);
+  assert.equal(r.before, 2); assert.equal(r.after, 1); assert.ok(r.climbed); assert.ok(r.newLeader);
+  assert.deepEqual(rk.top('sent', 2).map((e) => e.uniqueId), ['ben', 'ana']);
+  rk.credit('helped', u('ana'), 10);
+  assert.equal(rk.top('helped', 5).length, 1);
+  const copy = new Rankings(JSON.parse(JSON.stringify(rk.toJSON())));
+  assert.equal(copy.top('sent', 1)[0].total, 7000);
+  for (let i = 0; i < 6000; i++) rk.credit('sent', u('x' + i), 1);
+  assert.ok(rk.boards.sent.size <= 5000);
+  assert.equal(rk.top('sent', 1)[0].uniqueId, 'ben');
 });

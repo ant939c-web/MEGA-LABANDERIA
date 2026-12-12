@@ -1,7 +1,6 @@
 // Interfaz HTML superpuesta: HUD, alertas de regalos, cinemáticas y menús.
 import { LEVELS } from '../sim/levels.js';
-import { UPGRADES } from '../sim/upgrades.js';
-import { KINDS } from '../sim/garments.js';
+import { UPGRADES, TRANSPORT } from '../sim/upgrades.js';
 import { ACTION_LABELS, ACTION_TYPES } from '../live/EventRouter.js';
 import { ACHIEVEMENTS } from '../core/Profile.js';
 import { getTheme } from '../world/themes.js';
@@ -12,7 +11,7 @@ export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&a
 const initials = (s) => esc(String(s || '?').trim().slice(0, 1).toUpperCase());
 const avatar = (u) => (u?.avatar && /^https:\/\//.test(u.avatar) ? `<img src="${esc(u.avatar)}" referrerpolicy="no-referrer" alt="">` : `<span class="av">${initials(u?.nickname)}</span>`);
 
-const ACTION_ICONS = { wash: '🫧', add_clothes: '🧦', truck_underwear: '🚛', activate_washers: '🌀', boost_dryers: '🔥', boost_washers: '⚡', auto_fold: '👕', spawn_robot: '🤖', complete_tasks: '✅', coins: '💰', celebrate: '🎉' };
+const ACTION_ICONS = { wash: '🧽', add_clothes: '🏔️', conveyor_drop: '🛤️', truck_underwear: '🚛', foam_explosion: '🫧', activate_washers: '🌀', boost_washers: '⚡', spawn_robot: '🤖', coins: '💰', celebrate: '🎉' };
 const GIFT_PRESETS = [
   ['Rose', 1], ['TikTok', 1], ['GG', 1], ['Ice Cream Cone', 1], ['Finger Heart', 5], ['Perfume', 20], ['Doughnut', 30], ['Hand Hearts', 100],
   ['Confetti', 100], ['Sunglasses', 199], ['Corgi', 299], ['Money Gun', 500], ['Galaxy', 1000], ['Lion', 29999], ['Universe', 34999],
@@ -34,23 +33,26 @@ export class UI {
         </div>
         <div id="left">
           <div id="levelBox" class="glass"><div class="n" id="lvN">NIVEL 1</div><div class="t" id="lvT"></div>
-            <div class="row"><span class="chip" id="coins">💰 0</span><span class="chip" id="doses">🧴 0/10</span><span class="chip" id="robotsChip">🤖 0</span></div></div>
+            <div class="row"><span class="chip" id="coins">💰 0</span><span class="chip" id="doses">🧤 Manos</span><span class="chip" id="robotsChip">🤖 0</span></div></div>
           <div id="objectives" class="glass"><h4>Objetivos del nivel</h4><div id="objList"></div></div>
         </div>
         <div id="right">
           <div id="live" class="glass"><span class="dot"></span><span id="liveTxt">TikTok LIVE: desconectado</span></div>
-          <div id="pipeline" class="glass"><h4>Proceso de lavado</h4><div id="plList"></div></div>
+          <div id="pipeline" class="glass"><h4>Estado de la lavandería</h4><div id="plList"></div></div>
           <div id="boosts"></div>
-          <div id="top" class="glass"><h4>🏆 Top donadores</h4><div id="topList"><div class="tg" style="color:var(--dim)">¡Sé el primero!</div></div></div>
+          <div id="rkSent" class="glass rank sent"><h4>🧺 Más ropa enviada</h4><div class="rl"></div></div>
+          <div id="rkHelped" class="glass rank helped"><h4>🫧 Más ayuda lavando</h4><div class="rl"></div></div>
         </div>
         <div id="feed" class="glass"></div>
         <div id="crosshair"></div>
         <div id="prompt" class="glass hidden"></div>
-        <div id="hint">WASD moverse · Shift correr · C agacharse · Espacio saltar · E interactuar · F carrito · Q soltar · B tienda · Tab estadísticas · F2 simulador · Esc pausa</div>
+        <div id="hint">WASD moverse · Shift correr · Espacio saltar · mantén E recoger / meter en lavadora · F aparcar transporte · Q soltar · B tienda · Tab estadísticas · F2 simulador · Esc pausa</div>
         <div id="carry" class="glass hidden"></div>
         <div id="floats"></div>
         <div id="toasts"></div>
         <div id="alert"></div>
+        <div id="banner"></div>
+        <div id="leader"></div>
         <div id="cine" class="hidden"></div>
         <div id="perf" class="hidden"></div>
         <div id="sim" class="glass panel hidden"></div>
@@ -61,12 +63,14 @@ export class UI {
     this.el = {
       hud: $('#hud'), cNum: $('#cNum'), cBar: $('#cBar'), cDone: $('#cDone'), cPct: $('#cPct'), cTot: $('#cTot'),
       lvN: $('#lvN'), lvT: $('#lvT'), coins: $('#coins'), doses: $('#doses'), robots: $('#robotsChip'),
-      obj: $('#objList'), pl: $('#plList'), boosts: $('#boosts'), live: $('#live'), liveTxt: $('#liveTxt'), top: $('#topList'),
+      obj: $('#objList'), pl: $('#plList'), boosts: $('#boosts'), live: $('#live'), liveTxt: $('#liveTxt'),
+      rkSent: $('#rkSent .rl'), rkHelped: $('#rkHelped .rl'), banner: $('#banner'), leader: $('#leader'),
       feed: $('#feed'), cross: $('#crosshair'), prompt: $('#prompt'), carry: $('#carry'), floats: $('#floats'), toasts: $('#toasts'),
       alert: $('#alert'), cine: $('#cine'), perf: $('#perf'), sim: $('#sim'), title: $('#title'), modalRoot: $('#modalRoot'),
       hint: $('#hint'), click: $('#clickToPlay'),
     };
     this.el.click.onclick = () => this.game.resume();
+    this.rankFx = new Map(); // `${board}:${id}` → { until, lead }
     this.showTitle();
   }
 
@@ -86,13 +90,14 @@ export class UI {
     }
     this.lastPending = pending;
     this.el.cNum.textContent = fmt(pending);
-    const pct = sim.introduced ? sim.stored / sim.introduced : 0;
+    const pct = sim.introduced ? sim.washed / sim.introduced : 0;
     this.el.cBar.style.width = (pct * 100).toFixed(2) + '%';
-    this.el.cDone.textContent = fmt(sim.stored);
+    this.el.cDone.textContent = fmt(sim.washed);
     this.el.cTot.textContent = fmt(sim.introduced);
     this.el.cPct.textContent = (pct * 100).toFixed(pct < 0.1 ? 2 : 1) + '%';
     this.el.coins.textContent = '💰 ' + fmt(sim.coins);
-    this.el.doses.textContent = (sim.mods.autoDetergent ? '🧴 auto' : `🧴 ${sim.detergentDoses}/10`);
+    const T = TRANSPORT[sim.carrier.tier];
+    this.el.doses.textContent = `${T.icon} ${T.name}`;
     this.el.robots.textContent = '🤖 ' + sim.robots.length;
     // objetivos
     const oh = sim.objectives.map((o) => {
@@ -100,37 +105,82 @@ export class UI {
       return `<div class="obj ${o.done ? 'done' : ''}">${o.done ? '✅' : '◻️'} ${esc(o.text.replace('{t}', fmt(o.target)))}<span class="rw">+${fmt(o.reward)}💰</span><div class="p"><i style="width:${(o.done ? 1 : prog) * 100}%"></i></div></div>`;
     }).join('');
     if (oh !== this._oh) { this.el.obj.innerHTML = oh; this._oh = oh; }
-    // proceso
+    // estado: dónde está toda la ropa (siempre cuadra con el contador)
     const b = sim.breakdown();
+    let running = 0, filling = 0, active = 0;
+    for (const w of sim.washers) { if (!w.active) continue; active++; if (w.state === 'running') running++; else if (w.state === 'filling') filling++; }
     const rows = [
-      ['dirty', 'Sucia', b.dirty], ['sorted', 'Clasificada', b.sorted], ['wet', 'Lavada (mojada)', b.wet],
-      ['dry', 'Seca', b.dry], ['folded', 'Doblada', b.folded],
+      ['#a0784a', `Montones (${b.pileCount})`, fmt(b.piles)],
+      ['#ffb347', 'En la cinta', fmt(b.belt) + (sim.beltCount / sim.beltCap > 0.9 ? ' ⚠' : '')],
+      ['#ffd23f', 'Transportando', fmt(b.carried)],
+      ['#4fc3ff', 'Lavadoras', `${running} lavando · ${filling} cargando · ${active - running - filling} libres`],
     ];
-    const ph = rows.map(([k, n, v]) => `<div class="pl"><span class="d" style="background:${KINDS[k].color}"></span>${n}<span class="v">${fmt(v)}</span></div>`).join('')
-      + `<div class="pl"><span class="d" style="background:#5cff8a"></span><b>Almacenada</b><span class="v" style="color:#5cff8a">${fmt(sim.stored)}</span></div>`;
+    const ph = rows.map(([c, n, v]) => `<div class="pl"><span class="d" style="background:${c}"></span>${n}<span class="v">${v}</span></div>`).join('')
+      + `<div class="pl"><span class="d" style="background:#5cff8a"></span><b>Lavada</b><span class="v" style="color:#5cff8a">${fmt(sim.washed)}</span></div>`;
     if (ph !== this._ph) { this.el.pl.innerHTML = ph; this._ph = ph; }
-    // mejoras temporales
+    // efectos temporales
     const bs = [];
     const now = sim.now;
-    if (now < sim.boosts.dryUntil) bs.push(`🔥 Secadoras x${sim.boosts.dryMul} · ${Math.ceil(sim.boosts.dryUntil - now)} s`);
     if (now < sim.boosts.washUntil) bs.push(`⚡ Lavadoras x${sim.boosts.washMul} · ${Math.ceil(sim.boosts.washUntil - now)} s`);
-    if (now < sim.boosts.foldUntil) bs.push(`👕 Doblado automático · ${Math.ceil(sim.boosts.foldUntil - now)} s`);
+    const fz = sim.foamZones.filter((f) => f.t0 <= now);
+    if (fz.length) bs.push(`🫧 Espuma en el suelo · ${Math.ceil(Math.max(...fz.map((f) => f.until)) - now)} s`);
     const temps = sim.robots.filter((r) => r.temp).length;
     if (temps) bs.push(`🤖 ${temps} robot${temps > 1 ? 's' : ''} de seguidores`);
     const pt = game.director?.pendingTrucks || 0;
     if (pt) bs.push(`🚛 Camiones en camino: ${pt}`);
+    if (sim.beltCount / sim.beltCap > 0.92) bs.push('🛤️ ¡La cinta se desborda!');
     const bh = bs.map((t) => `<div class="boost glass">${t}</div>`).join('');
     if (bh !== this._bh) { this.el.boosts.innerHTML = bh; this._bh = bh; }
-    // top donadores de la sesión
-    const top = game.router.top(5);
-    const th = top.length ? top.map((g, i) => `<div class="tg"><span class="m">${['🥇', '🥈', '🥉', '4', '5'][i]}</span>${avatar(g)}<span>${esc(g.nickname)}</span><span class="v">💎${fmt(g.diamonds)}</span></div>`).join('') : '<div class="tg" style="color:var(--dim)">¡Sé el primero en enviar un regalo!</div>';
-    if (th !== this._th) { this.el.top.innerHTML = th; this._th = th; }
+    // clasificaciones de seguidores
+    this._renderRank('sent', this.el.rkSent, game.rankings, '#ff5c8a');
+    this._renderRank('helped', this.el.rkHelped, game.rankings, '#25f4ee');
     // perf
     if (game.settings.showPerf) {
       this.el.perf.classList.remove('hidden');
       const i = game.renderer.info;
       this.el.perf.textContent = `FPS ${game.fps.toFixed(0)} · draw ${i.render.calls} · tris ${(i.render.triangles / 1e3).toFixed(0)}k · física ${game.world.physics.activeCount}/${game.world.physics.loose.length} · partículas ${game.fx.count} · robots ${sim.robots.length} · eventos ${game.router.stats.events} (dup ${game.router.stats.duplicates}) · ${game.memInfo()}`;
     } else this.el.perf.classList.add('hidden');
+  }
+
+  _renderRank(board, el, rankings, color) {
+    const top = rankings.top(board, 5);
+    const now = performance.now();
+    const html = top.length ? top.map((e, i) => {
+      const fx = this.rankFx.get(`${board}:${e.uniqueId}`);
+      const cls = [i === 0 ? 'lead' : '', fx && fx.until > now ? 'up' : '', fx && fx.lead && fx.until > now ? 'crown' : ''].join(' ');
+      return `<div class="tg ${cls}"><span class="m">${['🥇', '🥈', '🥉', '4', '5'][i]}</span>${avatar(e)}<span class="nm">${esc(e.nickname)}</span><span class="v" style="color:${color}">${fmt(e.total)}</span></div>`;
+    }).join('') : `<div class="tg" style="color:var(--dim)">${board === 'sent' ? '¡Envía ropa con tus regalos!' : '¡Ayuda a lavar con tus regalos!'}</div>`;
+    if (html !== el._h) { el.innerHTML = html; el._h = html; }
+  }
+
+  /** Animación de cambio de posición en una clasificación. */
+  rankingChanged(res) {
+    if (!res.climbed && !res.newLeader) return;
+    this.rankFx.set(`${res.board}:${res.entry.uniqueId}`, { until: performance.now() + (res.newLeader ? 5000 : 2200), lead: res.newLeader });
+    if (this.rankFx.size > 50) this.rankFx.delete(this.rankFx.keys().next().value);
+  }
+
+  /** Celebración: alguien llega al primer puesto. */
+  leaderCelebration(res) {
+    clearTimeout(this._leadT);
+    const what = res.board === 'sent' ? 'MÁS ROPA ENVIADA' : 'MÁS AYUDA LAVANDO';
+    this.el.leader.innerHTML = `<div class="box ${res.board}"><div class="crown">👑</div><div class="t">¡NUEVO NÚMERO 1!</div>
+      <div class="u">${avatar(res.entry)}<b>${esc(res.entry.nickname)}</b></div><div class="s">${what} · ${fmt(res.entry.total)} prendas</div></div>`;
+    this._leadT = setTimeout(() => { this.el.leader.innerHTML = ''; }, 4800);
+  }
+
+  /** Aviso de explosión de espuma (no bloquea al jugador). */
+  foamWarning({ user, washer }) {
+    clearTimeout(this._banT);
+    this.el.banner.innerHTML = `<div class="box foam warn"><div class="t">⚠ ¡ALERTA DE ESPUMA! ⚠</div><div class="s">La lavadora ${washer} está a punto de reventar… regalo de <b>${esc(user?.nickname || 'alguien')}</b></div></div>`;
+    this._banT = setTimeout(() => { this.el.banner.innerHTML = ''; }, 5000);
+  }
+
+  foamBurst({ user, amount }) {
+    clearTimeout(this._banT);
+    this.el.banner.innerHTML = `<div class="box foam burst"><div class="t">🫧 ¡EXPLOSIÓN GIGANTE DE ESPUMA! 🫧</div>
+      <div class="u">${avatar(user)}<b>${esc(user?.nickname || 'Alguien')}</b></div><div class="s">ha reventado una lavadora · +${fmt(amount)} prendas empapadas</div></div>`;
+    this._banT = setTimeout(() => { this.el.banner.innerHTML = ''; }, 5200);
   }
 
   setLevel(level) {
@@ -162,10 +212,15 @@ export class UI {
         if (html !== this._pr) { p.innerHTML = html; this._pr = html; }
       }
     }
-    const h = sim.hands;
     const parts = [];
-    if (h.count) parts.push(`<span class="c">🧺 ${fmt(h.count)} / ${fmt(sim.armCap)} · ${KINDS[h.kind].name}</span>`);
-    if (player.cartIndex >= 0) { const c = sim.carts[player.cartIndex].holder; parts.push(`<span class="c">🛒 Carrito: ${fmt(c.count)} / ${fmt(c.cap)}${c.kind ? ' · ' + KINDS[c.kind].name : ''}</span>`); }
+    const h = sim.hands, c = sim.carrier;
+    if (h.count) parts.push(`<span class="c">🧺 Brazos: ${fmt(h.count)} / ${fmt(sim.armCap)}</span>`);
+    if (c.tier) {
+      const T = TRANSPORT[c.tier];
+      const ch = c.holder;
+      const full = ch.count >= ch.cap;
+      parts.push(`<span class="c ${full ? 'full' : ''}">${T.icon} ${esc(T.name)}${c.attached ? '' : ' (aparcado)'}: ${fmt(ch.count)} / ${fmt(ch.cap)}${full ? ' · ¡LLENO!' : ''}<i class="cb"><i style="width:${Math.min(100, ch.count / ch.cap * 100)}%"></i></i></span>`);
+    }
     const ch = parts.join('');
     if (ch !== this._ch) { this.el.carry.innerHTML = ch; this.el.carry.classList.toggle('hidden', !ch); this._ch = ch; }
   }
@@ -201,7 +256,7 @@ export class UI {
     else if (ev.type === 'subscribe') what = '<b>¡se suscribió!</b>';
     else if (ev.type === 'chat') what = esc(ev.comment);
     if (ev.type === 'like' && !action) return;
-    const big = action && (action.type === 'truck_underwear' || (action.amount || 0) >= 25000 || action.type === 'complete_tasks');
+    const big = action && (action.type === 'truck_underwear' || (action.amount || 0) >= 25000 || action.type === 'foam_explosion');
     const d = document.createElement('div');
     d.className = `fi glass ${ev.type === 'gift' ? 'gift' : ''} ${big ? 'big' : ''}`;
     d.innerHTML = `${avatar(u)}<div class="w"><b>${esc(u.nickname)}</b> ${what}${action ? `<small>${ACTION_ICONS[action.type] || '✨'} ${esc(action.label)}</small>` : ''}</div>`;
@@ -289,7 +344,7 @@ export class UI {
       const unlocked = p.isUnlocked(i);
       const th = getTheme(l.theme);
       const st = d.state;
-      const pend = st ? st.introduced - st.stored : l.startClothes;
+      const pend = st && st.v === 2 ? st.introduced - st.washed : l.startClothes;
       const stars = '⭐'.repeat(Math.min(3, Math.floor((d.objectives || 0) / 2))) || '';
       return `<div class="lvl ${unlocked ? '' : 'locked'}" data-l="${i}">
         <div class="stars">${d.cleared ? '👑' : stars}</div>
@@ -311,11 +366,13 @@ export class UI {
   showHelp() {
     this._modal(`<h2>❓ Cómo jugar</h2>
       <div class="grid g2">
-        <div class="card"><h3>El trabajo</h3><p>1. Coge ropa del <b>montón</b> (E) o llena un <b>carrito</b> (F para empujarlo).<br>2. Opcional: échala a la <b>clasificadora</b> y mantén E para separar blancos/colores/oscuros (¡bonus de monedas!).<br>3. Mete la ropa en una <b>lavadora</b>, añade <b>detergente</b> (estante 🧴) e <b>inicia el ciclo</b>.<br>4. Pasa la ropa mojada a una <b>secadora</b>.<br>5. Llévala a una <b>mesa de doblado</b> y mantén E.<br>6. Deja la ropa doblada en el <b>almacén</b>.</p></div>
-        <div class="card"><h3>Controles</h3><p><b>WASD</b> moverse · <b>Shift</b> correr · <b>C/Ctrl</b> agacharse · <b>Espacio</b> saltar<br><b>E / clic</b> interactuar (mantén para acciones largas)<br><b>F</b> empujar/soltar carrito · <b>Q</b> soltar lo que llevas<br><b>B</b> tienda de mejoras · <b>Tab</b> estadísticas · <b>Esc</b> pausa<br><b>F2</b> simulador de regalos · <b>F3</b> rendimiento · <b>F4</b> saltar cinemática</p></div>
-        <div class="card"><h3>Los seguidores</h3><p>Con sus regalos pueden <b>ayudar</b> (lavar ropa al instante, activar lavadoras, acelerar secadoras, doblar, enviar robots, completar tareas) o <b>añadir más trabajo</b>, como el legendario <b>🚛 camión de calzoncillos sucios</b>.</p></div>
-        <div class="card"><h3>Progreso</h3><p>Cada nivel tiene objetivos con recompensas. Con las monedas compras <b>lavadoras y secadoras nuevas</b>, <b>robots permanentes</b>, motores turbo y más. ¡Escala la montaña de ropa si te atreves!</p></div>
-      </div><div class="row" style="margin-top:14px"><button class="btn" data-close>¡Entendido!</button></div>`);
+        <div class="card"><h3>Tu único trabajo</h3><p><b>Recoge ropa sucia y llévala a las lavadoras.</b> Hay <b>1.000.000 de prendas</b> repartidas por toda la lavandería: montañas gigantes en las esquinas, montones junto a las paredes, ropa por los pasillos y bajo las máquinas.<br>• Mantén <b>E</b> (o clic) sobre un montón para recoger: la montaña baja de verdad.<br>• Mantén <b>E</b> en una <b>lavadora</b> para meter la ropa: cuenta al instante como lavada y la lavadora <b>arranca sola</b>.</p></div>
+        <div class="card"><h3>Transporte</h3><p>Empiezas con las <b>manos</b>. En la tienda (<b>B</b>) desbloqueas: 🛒 carrito pequeño → 🧺 carrito industrial → 🗑️ contenedor gigante → 🚜 vehículo de carga.<br><b>F</b> aparca / coge el transporte · <b>Q</b> suelta la carga en el suelo.</p></div>
+        <div class="card"><h3>Cinta infinita y espuma</h3><p>Algunos regalos echan ropa en la <b>cinta transportadora</b>: avanza, se acumula al final y, si se llena, ¡se desborda! Puedes coger ropa directamente de la cinta.<br>La <b>explosión de espuma</b> revienta una lavadora (queda fuera de servicio un rato), escupe ropa empapada y el suelo resbala unos segundos.</p></div>
+        <div class="card"><h3>Seguidores y clasificaciones</h3><p>Los regalos pueden <b>añadir trabajo</b> (montañas nuevas, cinta, 🚛 camión de calzoncillos, espuma) o <b>ayudar</b> (lavado mágico, robots, lavadoras turbo). Dos rankings en pantalla: <b>quién ha enviado más ropa</b> y <b>quién ha ayudado más a lavar</b>.</p></div>
+        <div class="card"><h3>Controles</h3><p><b>WASD</b> moverse · <b>Shift</b> correr · <b>C</b> agacharse · <b>Espacio</b> saltar (¡puedes escalar las montañas!)<br><b>B</b> tienda · <b>Tab</b> estadísticas · <b>Esc</b> pausa · <b>F2</b> simulador · <b>F3</b> rendimiento · <b>F4</b> saltar cinemática</p></div>
+        <div class="card"><h3>Progreso</h3><p>Cada nivel tiene objetivos con recompensas. Con las monedas (ganas al lavar) compras transporte, <b>lavadoras gigantes nuevas</b>, motores turbo, tambores más grandes y robots permanentes.</p></div>
+      </div><div class="row" style="margin-top:14px"><button class="btn" data-close>¡Entendido!</button></div>`, { wide: true });
   }
 
   showSettings() {
@@ -324,7 +381,7 @@ export class UI {
       <div class="grid g2">
         <label class="f">Calidad gráfica (se aplica al cargar nivel)
           <select id="sQ"><option value="low">Baja</option><option value="medium">Media</option><option value="high">Alta</option></select></label>
-        <label class="f">Cinemáticas de camión
+        <label class="f">Cinemáticas (camión)
           <select id="sC"><option value="full">Completas</option><option value="short">Cortas</option><option value="off">Sólo en el mundo (sin cámara)</option></select></label>
         <label class="f">Sensibilidad del ratón <input type="range" id="sS" min="0.3" max="2.5" step="0.05"></label>
         <label class="f">Volumen general <input type="range" id="vM" min="0" max="1" step="0.05"></label>
@@ -338,8 +395,8 @@ export class UI {
           <label class="row"><input type="checkbox" id="sU"> Desbloquear todos los niveles</label>
         </div>
       </div>
-      <h3>Mapa de regalos → acciones</h3>
-      <div class="row"><button class="btn sec" id="sGifts">🎁 Configurar regalos</button><button class="btn red" id="sReset">Borrar todo el progreso</button></div>
+      <h3>Directo</h3>
+      <div class="row"><button class="btn sec" id="sGifts">🛠️ Panel de administración (regalos y eventos)</button><button class="btn red" id="sReset">Borrar todo el progreso</button></div>
       <div class="row" style="margin-top:14px"><button class="btn" data-close>Guardar</button></div>`, { onClose: () => this.game.applySettings() });
     const bind = (id, key, conv = (v) => v, prop = 'value') => {
       const e = $('#' + id, m); e[prop] = s[key];
@@ -348,45 +405,118 @@ export class UI {
     bind('sQ', 'quality'); bind('sC', 'cinematics'); bind('sS', 'sensitivity', Number);
     bind('vM', 'volMaster', Number); bind('vS', 'volSfx', Number); bind('vA', 'volAmbient', Number); bind('vMu', 'volMusic', Number);
     bind('sI', 'invertY', Boolean, 'checked'); bind('sP', 'showPerf', Boolean, 'checked'); bind('sSM', 'streamerMode', Boolean, 'checked'); bind('sU', 'unlockAll', Boolean, 'checked');
-    $('#sGifts', m).onclick = () => this.showGiftMap();
+    $('#sGifts', m).onclick = () => this.showAdmin();
     $('#sReset', m).onclick = () => { if (confirm('¿Seguro? Se borrará el progreso de los 10 niveles, récords y logros.')) { this.game.resetProfile(); } };
   }
 
-  showGiftMap() {
-    const cfg = this.game.giftConfig;
-    const opts = (sel) => ACTION_TYPES.map((a) => `<option value="${a}" ${a === sel ? 'selected' : ''}>${esc(ACTION_LABELS[a])}</option>`).join('');
-    const rows = cfg.gifts.map((g, i) => `<tr data-i="${i}"><td><input data-k="match" value="${esc((Array.isArray(g.match) ? g.match : [g.match]).join(', '))}"></td>
-      <td><select data-k="action">${opts(g.action)}</select></td><td><input data-k="amount" type="number" value="${g.amount ?? ''}"></td>
-      <td><input data-k="seconds" type="number" value="${g.seconds ?? ''}"></td><td><input data-k="count" type="number" value="${g.count ?? ''}"></td>
-      <td><input data-k="label" value="${esc(g.label || '')}"></td><td><button class="btn sec" data-del="${i}">✕</button></td></tr>`).join('');
-    const m = this._modal(`<h2>🎁 Regalos → acciones</h2>
-      <p>Nombres o IDs de regalo separados por comas. La cantidad se multiplica por el número de regalos enviados. Los cambios se guardan en este navegador.</p>
-      <table class="map"><tr><th>Regalo(s)</th><th>Acción</th><th>Cantidad</th><th>Segundos</th><th>Robots</th><th>Texto</th><th></th></tr>${rows}</table>
-      <div class="row" style="margin-top:10px"><button class="btn sec" id="gAdd">+ Añadir regalo</button><button class="btn sec" id="gJson">Editar JSON completo</button><button class="btn sec" id="gDef">Restaurar predeterminado</button></div>
-      <div class="row" style="margin-top:14px"><button class="btn" id="gSave">Guardar</button><button class="btn sec" data-close>Cancelar</button></div>`, { wide: true });
+  /**
+   * Panel de administración del directo: activar/desactivar cada evento,
+   * regalos → acción y cantidad, likes/follow/share/suscripción, límites y
+   * reinicio de clasificaciones. Se guarda en este navegador.
+   */
+  showAdmin(tab = 'events') {
+    const g = this.game;
+    const cfg = this._adminCfg || (this._adminCfg = structuredClone(g.giftConfig));
+    cfg.events ||= {};
+    cfg.limits ||= {};
+    const opts = (sel) => ACTION_TYPES.map((a) => `<option value="${a}" ${a === sel ? 'selected' : ''}>${ACTION_ICONS[a] || '·'} ${esc(ACTION_LABELS[a])}</option>`).join('');
+    const tabs = [['events', '⚡ Eventos'], ['gifts', '🎁 Regalos'], ['other', '❤️ Likes, follows…'], ['rank', '🏆 Clasificaciones']];
+    let body = '';
+    if (tab === 'events') {
+      const rows = ACTION_TYPES.filter((a) => a !== 'none').map((a) => {
+        const on = cfg.events[a] !== false;
+        const uses = cfg.gifts.filter((x) => x.action === a).length;
+        return `<label class="evt ${on ? 'on' : ''}"><input type="checkbox" data-ev="${a}" ${on ? 'checked' : ''}><span class="i">${ACTION_ICONS[a] || '·'}</span><span class="n">${esc(ACTION_LABELS[a])}</span><small>${uses} regalo${uses === 1 ? '' : 's'}</small></label>`;
+      }).join('');
+      body = `<p>Desactiva un evento y ningún regalo lo disparará (se ignora sin errores). Útil para moderar el directo en tiempo real.</p>
+        <div class="grid g2 evts">${rows}</div>
+        <h3>Límites</h3><div class="grid g3">
+          <label class="f">Acciones por segundo (máx.) <input type="number" id="aRate" min="10" max="2000" value="${cfg.limits.maxActionsPerSecond ?? 400}"></label>
+          <label class="f">Camiones en cola (máx.) <input type="number" id="aTrucks" min="1" max="50" value="${cfg.limits.maxTruckQueue ?? 12}"></label>
+          <label class="f">Regalo desconocido: prendas por 💎 <input type="number" id="aPer" min="0" value="${cfg.default_gift?.amountPerDiamond ?? 100}"></label>
+        </div>`;
+    } else if (tab === 'gifts') {
+      const rows = cfg.gifts.map((x, i) => `<tr data-i="${i}"><td><input data-k="match" value="${esc((Array.isArray(x.match) ? x.match : [x.match]).join(', '))}"></td>
+        <td><select data-k="action">${opts(x.action)}</select></td><td><input data-k="amount" type="number" value="${x.amount ?? ''}"></td>
+        <td><input data-k="seconds" type="number" value="${x.seconds ?? ''}"></td><td><input data-k="count" type="number" value="${x.count ?? ''}"></td><td><input data-k="multiplier" type="number" step="0.5" value="${x.multiplier ?? ''}"></td>
+        <td><input data-k="label" value="${esc(x.label || '')}"></td><td><button class="btn sec" data-del="${i}">✕</button></td></tr>`).join('');
+      body = `<p>Nombres o IDs de regalo separados por comas (sin distinguir mayúsculas). <b>Cantidad</b> = prendas (se multiplica por el número de regalos). <b>Segundos</b> = duración (robots, turbo, espuma). Un mismo regalo no puede estar en dos filas.</p>
+        <table class="map"><tr><th>Regalo(s)</th><th>Acción</th><th>Cantidad</th><th>Segundos</th><th>Robots</th><th>×</th><th>Texto</th><th></th></tr>${rows}</table>
+        <div class="row" style="margin-top:10px"><button class="btn sec" id="gAdd">+ Añadir regalo</button><button class="btn sec" id="gJson">Editar JSON completo</button><button class="btn sec" id="gDef">Restaurar predeterminado</button></div>`;
+    } else if (tab === 'other') {
+      const rule = (key, title, extra = '') => {
+        const r = cfg[key] || { action: 'none' };
+        return `<div class="card" data-rule="${key}"><h3>${title}</h3>${extra}<label class="f">Acción <select data-k="action">${opts(r.action || 'none')}</select></label>
+          <div class="grid g3"><label class="f">Cantidad <input type="number" data-k="amount" value="${r.amount ?? ''}"></label><label class="f">Segundos <input type="number" data-k="seconds" value="${r.seconds ?? ''}"></label><label class="f">Robots <input type="number" data-k="count" value="${r.count ?? ''}"></label></div>
+          <label class="f">Texto <input data-k="label" value="${esc(r.label || '')}"></label></div>`;
+      };
+      body = `<div class="grid g2">${rule('likes', '❤️ Likes', `<label class="f">Cada cuántos likes <input type="number" data-k="every" value="${cfg.likes?.every ?? 300}"></label>`)}${rule('follow', '➕ Nuevo seguidor')}${rule('share', '↗ Compartir')}${rule('subscribe', '⭐ Suscripción')}</div>`;
+    } else {
+      const r = g.rankings;
+      const list = (b) => r.top(b, 10).map((e, i) => `<div class="tg"><span class="m">${i + 1}</span>${avatar(e)}<span>${esc(e.nickname)}</span><span class="v">${fmt(e.total)}</span></div>`).join('') || '<p>Vacía</p>';
+      body = `<p>Se actualizan solas con los eventos reales de TikTok (y con el simulador F2). Se guardan entre sesiones.</p>
+        <div class="grid g2"><div class="card"><h3>🧺 Más ropa enviada</h3>${list('sent')}</div><div class="card"><h3>🫧 Más ayuda lavando</h3>${list('helped')}</div></div>
+        <div class="row" style="margin-top:10px"><button class="btn red" id="rReset">Reiniciar clasificaciones</button></div>`;
+    }
+    const m = this._modal(`<h2>🛠️ Panel de administración del directo</h2>
+      <div class="tabs">${tabs.map(([k, t]) => `<button class="btn ${k === tab ? '' : 'sec'}" data-tab="${k}">${t}</button>`).join('')}</div>
+      <div class="adm">${body}</div>
+      <div class="row" style="margin-top:14px"><button class="btn" id="aSave">💾 Guardar y aplicar</button><button class="btn sec" id="aCancel">Cancelar</button></div>`, { wide: true });
     const collect = () => {
+      m.querySelectorAll('[data-ev]').forEach((c) => { cfg.events[c.dataset.ev] = c.checked; });
+      const num = (id) => { const e = $('#' + id, m); return e && e.value !== '' ? Number(e.value) : null; };
+      if (tab === 'events') {
+        const r = num('aRate'), t = num('aTrucks'), pd = num('aPer');
+        if (r != null) cfg.limits.maxActionsPerSecond = Math.max(10, r);
+        if (t != null) cfg.limits.maxTruckQueue = Math.max(1, t);
+        if (pd != null) { cfg.default_gift ||= { action: 'wash', label: 'Lava {n} prendas' }; cfg.default_gift.amountPerDiamond = Math.max(0, pd); }
+      }
       m.querySelectorAll('tr[data-i]').forEach((tr) => {
-        const g = cfg.gifts[+tr.dataset.i];
+        const x = cfg.gifts[+tr.dataset.i];
         tr.querySelectorAll('[data-k]').forEach((inp) => {
           const k = inp.dataset.k;
-          if (k === 'match') g.match = inp.value.split(',').map((x) => x.trim()).filter(Boolean);
-          else if (['amount', 'seconds', 'count'].includes(k)) { if (inp.value === '') delete g[k]; else g[k] = Number(inp.value); }
-          else g[k] = inp.value;
+          if (k === 'match') x.match = inp.value.split(',').map((v) => v.trim()).filter(Boolean);
+          else if (['amount', 'seconds', 'count', 'multiplier'].includes(k)) { if (inp.value === '') delete x[k]; else x[k] = Number(inp.value); }
+          else x[k] = inp.value;
+        });
+      });
+      m.querySelectorAll('[data-rule]').forEach((card) => {
+        const r = (cfg[card.dataset.rule] ||= {});
+        card.querySelectorAll('[data-k]').forEach((inp) => {
+          const k = inp.dataset.k;
+          if (k === 'action' || k === 'label') r[k] = inp.value;
+          else if (inp.value === '') delete r[k]; else r[k] = Number(inp.value);
         });
       });
     };
-    m.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => { collect(); cfg.gifts.splice(+b.dataset.del, 1); this.showGiftMap(); }));
-    $('#gAdd', m).onclick = () => { collect(); cfg.gifts.push({ match: ['Nuevo regalo'], action: 'wash', amount: 1000, label: 'Lava 1.000 prendas' }); this.showGiftMap(); };
-    $('#gSave', m).onclick = () => { collect(); this.game.saveGiftConfig(cfg); this.toast('Mapa de regalos guardado', 'ok'); this.closeModal(); };
-    $('#gDef', m).onclick = async () => { await this.game.resetGiftConfig(); this.showGiftMap(); };
-    $('#gJson', m).onclick = () => {
+    m.querySelectorAll('[data-ev]').forEach((c) => (c.onchange = () => c.closest('.evt').classList.toggle('on', c.checked)));
+    m.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { collect(); this.showAdmin(b.dataset.tab); }));
+    m.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => { collect(); cfg.gifts.splice(+b.dataset.del, 1); this.showAdmin('gifts'); }));
+    const add = $('#gAdd', m); if (add) add.onclick = () => { collect(); cfg.gifts.push({ match: ['Nuevo regalo'], action: 'wash', amount: 1000, label: 'Lava 1.000 prendas' }); this.showAdmin('gifts'); };
+    const def = $('#gDef', m); if (def) def.onclick = async () => { await g.resetGiftConfig(); this._adminCfg = structuredClone(g.giftConfig); this.showAdmin('gifts'); };
+    const rr = $('#rReset', m); if (rr) rr.onclick = () => { if (confirm('¿Reiniciar las dos clasificaciones de seguidores?')) { g.rankings.reset(); g.save(); g.world?.ranking.notify({ board: 'sent', entry: {}, climbed: false }); this.showAdmin('rank'); } };
+    const js = $('#gJson', m);
+    if (js) js.onclick = () => {
       collect();
-      const mm = this._modal(`<h2>JSON de regalos</h2><textarea id="gTxt">${esc(JSON.stringify(cfg, null, 2))}</textarea><div class="row" style="margin-top:10px"><button class="btn" id="gOk">Aplicar</button><button class="btn sec" data-close>Cancelar</button></div>`, { wide: true });
+      const mm = this._modal(`<h2>JSON de regalos</h2><textarea id="gTxt">${esc(JSON.stringify(cfg, null, 2))}</textarea><div class="row" style="margin-top:10px"><button class="btn" id="gOk">Aplicar</button><button class="btn sec" id="gBack">Volver</button></div>`, { wide: true });
+      $('#gBack', mm).onclick = () => this.showAdmin('gifts');
       $('#gOk', mm).onclick = () => {
-        try { const j = JSON.parse($('#gTxt', mm).value); if (!Array.isArray(j.gifts)) throw new Error('Falta "gifts"'); this.game.saveGiftConfig(j); this.toast('Configuración aplicada', 'ok'); this.closeModal(); }
+        try { const j = JSON.parse($('#gTxt', mm).value); if (!Array.isArray(j.gifts)) throw new Error('Falta "gifts"'); this._adminCfg = j; this.showAdmin('gifts'); }
         catch (e) { this.toast('JSON no válido: ' + e.message, 'warn', 4000); }
       };
     };
+    $('#aSave', m).onclick = () => {
+      collect();
+      // sin duplicados: un regalo sólo puede activar una fila
+      const seen = new Map(); const dups = [];
+      cfg.gifts.forEach((x, i) => (Array.isArray(x.match) ? x.match : [x.match]).forEach((k) => { const key = String(k).toLowerCase(); if (seen.has(key)) dups.push(k); else seen.set(key, i); }));
+      if (dups.length) { this.toast(`Regalos repetidos: ${dups.join(', ')}. Cada regalo sólo puede aparecer una vez.`, 'warn', 5000); return; }
+      g.saveGiftConfig(structuredClone(cfg));
+      this._adminCfg = null;
+      this.toast('Configuración del directo guardada y aplicada', 'ok');
+      this.closeModal();
+    };
+    $('#aCancel', m).onclick = () => { this._adminCfg = null; this.closeModal(); };
   }
 
   showLive() {
@@ -439,7 +569,13 @@ export class UI {
         const owned = sim.owned[u.id] || 0, max = sim.upgradeMax(u.id);
         const cost = sim.upgradeCost(u.id);
         const maxed = owned >= max;
-        return `<div class="card shop-item"><div class="ic">${u.icon}</div><div><div class="nm">${esc(u.name)}</div><div class="ds">${esc(u.desc)}</div><div class="lv">${owned} / ${max}</div></div>
+        let name = u.name, desc = u.desc, icon = u.icon;
+        if (u.id === 'transport') {
+          const nx = TRANSPORT[Math.min(TRANSPORT.length - 1, sim.carrier.tier + 1)];
+          if (!maxed) { name = `Transporte: ${nx.name}`; desc = `${nx.desc} Capacidad: ${fmt(Math.floor(nx.cap * sim.S.transportMul * sim.mods.carryMul))} prendas.`; icon = nx.icon; }
+          else { name = 'Transporte al máximo'; desc = `Ya tienes el ${TRANSPORT[sim.carrier.tier].name.toLowerCase()}.`; }
+        }
+        return `<div class="card shop-item"><div class="ic">${icon}</div><div><div class="nm">${esc(name)}</div><div class="ds">${esc(desc)}</div><div class="lv">${owned} / ${max}</div></div>
           <button class="btn ${maxed ? 'sec' : ''}" data-buy="${u.id}" ${maxed || sim.coins < cost ? 'disabled' : ''}>${maxed ? 'MÁX' : `💰 ${fmt(cost)}`}</button></div>`;
       }).join('');
       m.querySelector('.panel').innerHTML = `<h2>🛒 Tienda · ${esc(this.game.level.name)}</h2><p>Monedas: <b style="color:var(--acc)">💰 ${fmt(sim.coins)}</b> · las mejoras son de este nivel.</p>
@@ -461,12 +597,12 @@ export class UI {
     this._modal(`<h2>📊 Estadísticas y récords</h2>
       <div class="grid g3">
         <div class="card"><h3>Este nivel</h3>
-          ${row('Prendas totales', fmt(sim.introduced))}${row('Pendientes', fmt(sim.pending))}${row('Almacenadas', fmt(sim.stored))}
-          ${row('Clasificadas', fmt(st.sorted))}${row('Ciclos de lavado', fmt(st.washCycles))}${row('Ciclos de secado', fmt(st.dryCycles))}
-          ${row('Dobladas', fmt(st.folded))}${row('Añadidas por seguidores', fmt(st.added))}${row('Camiones recibidos', fmt(st.trucks))}
-          ${row('Lavadas por regalos', fmt(st.giftWashed))}${row('Robots enviados', fmt(st.robotsSpawned))}${row('Monedas ganadas', fmt(st.coinsEarned))}${row('Tiempo jugado', `${h} h ${mi} min`)}</div>
+          ${row('Prendas totales', fmt(sim.introduced))}${row('Pendientes', fmt(sim.pending))}${row('Lavadas', fmt(sim.washed))}
+          ${row('Recogidas', fmt(st.picked))}${row('Cogidas de la cinta', fmt(st.beltPicked))}${row('Montones despejados', fmt(st.pilesCleared))}${row('Ciclos de lavado', fmt(st.washCycles))}
+          ${row('Añadidas por seguidores', fmt(st.added))}${row('Camiones recibidos', fmt(st.trucks))}${row('Por la cinta', fmt(st.beltAdded))}${row('Desbordadas de la cinta', fmt(st.beltOverflow))}${row('Explosiones de espuma', fmt(st.foams))}
+          ${row('Lavadas por regalos', fmt(st.giftWashed))}${row('Lavadas por robots', fmt(st.robotWashed))}${row('Monedas ganadas', fmt(st.coinsEarned))}${row('Tiempo jugado', `${h} h ${mi} min`)}</div>
         <div class="card"><h3>Totales y récords</h3>
-          ${row('Prendas almacenadas (total)', fmt(p.totals.stored))}${row('Regalos recibidos', fmt(p.totals.gifts))}${row('Diamantes', fmt(p.totals.diamonds))}
+          ${row('Prendas lavadas (total)', fmt(p.totals.washed))}${row('Regalos recibidos', fmt(p.totals.gifts))}${row('Diamantes', fmt(p.totals.diamonds))}
           ${row('Camiones de calzoncillos', fmt(p.totals.trucks))}${row('Calzoncillos recibidos', fmt(p.totals.truckClothes))}
           ${row('Mayor camión', p.records.biggestTruck ? `${fmt(p.records.biggestTruck)} (${esc(p.records.biggestTruckBy)})` : '—')}
           ${row('Más regalos en una sesión', fmt(p.records.mostGiftsSession))}${row('Niveles completados', Object.values(p.levels).filter((l) => l.cleared).length + ' / 10')}

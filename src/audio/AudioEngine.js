@@ -111,7 +111,26 @@ export class AudioEngine {
       case 'robot': [600, 900, 750, 1200].forEach((f, i) => T(f, 0.08, { type: 'square', gain: 0.05, at: i * 0.07 })); break;
       case 'spin': T(200, 2.5, { type: 'sawtooth', gain: 0.03, slide: 900 }); break;
       case 'sort': Nz(0.1, { type: 'bandpass', freq: 2500, q: 2, gain: 0.12 }); break;
-      case 'fold': Nz(0.15, { type: 'bandpass', freq: 1200, q: 0.8, gain: 0.18, attack: 0.05 }); break;
+      case 'conveyorDrop': // ropa cayendo por la tolva metálica
+        Nz(1.4, { type: 'bandpass', freq: 600, q: 0.8, gain: 0.4, attack: 0.05, sweep: 220 });
+        for (let i = 0; i < 6; i++) T(140 + Math.random() * 90, 0.12, { type: 'triangle', gain: 0.18, at: 0.1 + Math.random() * 1.1 });
+        T(880, 0.09, { type: 'square', gain: 0.05 }); T(660, 0.12, { type: 'square', gain: 0.05, at: 0.1 });
+        break;
+      case 'foamAlarm': // alarma especial: sirena aguda + pitidos de peligro
+        for (let i = 0; i < 5; i++) { T(1400, 0.18, { type: 'square', gain: 0.08, at: i * 0.5 }); T(1000, 0.18, { type: 'square', gain: 0.08, at: i * 0.5 + 0.22 }); }
+        T(60, 2.4, { type: 'sawtooth', gain: 0.12, slide: 140 });
+        break;
+      case 'foamBurst': // la puerta revienta y sale la espuma
+        Nz(0.35, { type: 'lowpass', freq: 1800, gain: 0.7, attack: 0.002 });
+        T(70, 0.6, { type: 'sine', gain: 0.5, slide: 35 });
+        Nz(3.2, { type: 'bandpass', freq: 3200, q: 0.5, gain: 0.3, attack: 0.08, sweep: 900 });
+        for (let i = 0; i < 24; i++) T(900 + Math.random() * 2200, 0.05, { type: 'sine', gain: 0.07, at: 0.2 + Math.random() * 2.5 });
+        break;
+      case 'rankUp': [659, 880, 1175].forEach((f, i) => T(f, 0.3, { type: 'triangle', gain: 0.1, at: i * 0.06 })); break;
+      case 'leader': // fanfarria de nuevo número 1
+        [[523, 0], [659, 0.12], [784, 0.24], [1046, 0.36], [1046, 0.62], [1318, 0.74]].forEach(([f, at]) => { T(f, 0.5, { type: 'sawtooth', gain: 0.06, at }); T(f, 0.6, { type: 'sine', gain: 0.1, at }); });
+        Nz(1.5, { type: 'highpass', freq: 6000, gain: 0.1, attack: 0.4 });
+        break;
       default: break;
     }
   }

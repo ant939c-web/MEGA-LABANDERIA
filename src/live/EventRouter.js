@@ -8,24 +8,30 @@
 import { sanitizeEvent } from './normalize.js';
 
 export const ACTION_TYPES = [
-  'wash', 'add_clothes', 'truck_underwear', 'activate_washers', 'boost_dryers',
-  'boost_washers', 'auto_fold', 'spawn_robot', 'complete_tasks', 'coins', 'celebrate', 'none',
+  'wash', 'add_clothes', 'conveyor_drop', 'truck_underwear', 'foam_explosion',
+  'spawn_robot', 'boost_washers', 'activate_washers', 'coins', 'celebrate', 'none',
 ];
 
 export const ACTION_LABELS = {
-  wash: 'Lavar prendas',
-  add_clothes: 'Añadir ropa sucia',
+  wash: 'Ayudar a lavar (retira ropa)',
+  add_clothes: 'Nueva montaña de ropa',
+  conveyor_drop: 'Ropa en la cinta transportadora',
   truck_underwear: 'Camión de calzoncillos',
-  activate_washers: 'Activar lavadoras',
-  boost_dryers: 'Acelerar secadoras',
-  boost_washers: 'Acelerar lavadoras',
-  auto_fold: 'Ayudar a doblar',
-  spawn_robot: 'Robots trabajadores',
-  complete_tasks: 'Completar tareas',
+  foam_explosion: 'Explosión de espuma',
+  spawn_robot: 'Robots recogedores',
+  boost_washers: 'Lavadoras turbo',
+  activate_washers: 'Terminar todos los lavados',
   coins: 'Monedas',
   celebrate: 'Celebración',
   none: 'Ninguna',
 };
+
+/** Acciones que AÑADEN ropa (clasificación "más ropa enviada") y que AYUDAN (clasificación "más ha ayudado"). */
+export const SENDER_ACTIONS = new Set(['add_clothes', 'conveyor_drop', 'truck_underwear', 'foam_explosion']);
+export const HELPER_ACTIONS = new Set(['wash', 'spawn_robot', 'boost_washers', 'activate_washers']);
+
+// Nombres de acciones del diseño anterior → acciones actuales (configs antiguas siguen funcionando)
+const LEGACY = { boost_dryers: 'boost_washers', auto_fold: 'wash', complete_tasks: 'activate_washers' };
 
 export class DedupCache {
   constructor(capacity = 20000) {
@@ -82,8 +88,13 @@ export class EventRouter {
       || null;
   }
 
+  /** ¿Está activado este tipo de evento en el panel de administración? */
+  enabled(action) { return !(this.config.events && this.config.events[action] === false); }
+
   _mk(rule, ev, mult, extra = {}) {
     if (!rule || !rule.action || rule.action === 'none') return null;
+    if (LEGACY[rule.action]) rule = { ...rule, action: LEGACY[rule.action] };
+    if (!this.enabled(rule.action)) { this.stats.disabled = (this.stats.disabled || 0) + 1; return null; }
     const a = {
       type: rule.action,
       amount: Math.floor((rule.amount || 0) * mult),

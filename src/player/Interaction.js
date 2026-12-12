@@ -1,10 +1,16 @@
-// Interacción del jugador con las estaciones (tecla E / clic, F carrito, Q soltar).
+// Interacción del jugador: recoger ropa (montañas, montones, cinta) y meterla
+// en las lavadoras. Mantener E/clic = acción continua. F = aparcar/coger el
+// transporte. Q = soltar la carga en el suelo.
 import * as THREE from 'three';
 import { fmt } from '../world/StatusBoard.js';
-import { KIND_NAMES } from '../world/World.js';
+import { TRANSPORT } from '../sim/upgrades.js';
+import { beltNearest } from '../sim/levels.js';
+import { buildMixTable, pickFromMix } from '../sim/garments.js';
+import { CARRIER_OFFSET } from '../world/Carrier.js';
 
 const ray = new THREE.Raycaster();
 const _v = new THREE.Vector3();
+const _w = new THREE.Vector3();
 const _hit = new THREE.Vector3();
 
 export class Interaction {
@@ -12,242 +18,214 @@ export class Interaction {
     Object.assign(this, { sim, world, player, hands, audio, ui, fx, input, camera });
     this.target = null;
     this.action = null;
-    this.holdT = 0;
-    this.working = null;
-    this.workAcc = 0;
+    this.acc = 0;
+    this.fxAcc = 0;
+    this.sfxT = 0;
+    this.handTarget = new THREE.Vector3();
+    this.bedTarget = new THREE.Vector3();
+    this.mixTable = buildMixTable(world.level.mix);
   }
 
-  setWorld(world, sim) { this.world = world; this.sim = sim; this.target = null; this.action = null; }
+  setWorld(world, sim) { Object.assign(this, { world, sim }); this.target = null; this.action = null; this.mixTable = buildMixTable(world.level.mix); }
 
-  get hand() { return { t: 'hands' }; }
-  get cartSlot() { return this.player.cartIndex >= 0 ? { t: 'cart', i: this.player.cartIndex } : null; }
+  get slot() { return this.sim.playerSlot; }
+  get load() { return this.sim.playerLoad; }
+
+  _reach() { const t = this.sim.carrier.tier; return this.sim.usingCarrier ? (t === 4 ? 6.4 : 4.4 + t * 0.4) : 3.6; }
 
   _pick() {
     ray.setFromCamera({ x: 0, y: 0 }, this.camera);
-    const pushing = this.player.cartIndex >= 0;
-    ray.far = pushing ? 4.6 : 3.4;
+    ray.far = this._reach();
     let best = null, bd = Infinity;
-    for (const it of this.world.getInteractables()) {
-      if (it.type === 'cart' && it.i === this.player.cartIndex) continue;
+    const list = this.world.getInteractables();
+    for (const it of list) {
       if (!ray.ray.intersectBox(it.box, _hit)) continue;
       const d = _hit.distanceTo(ray.ray.origin);
-      // el montón tiene prioridad baja si hay algo más cerca
-      const score = d + (it.type === 'pile' ? 0.6 : 0);
+      const score = d + (it.type === 'pile' ? 0.5 : 0);
       if (d <= ray.far && score < bd) { bd = score; best = it; }
     }
-    // montón: también al estar pegado a él mirando hacia abajo
-    if (!best) {
-      const p = this.world.level.pile;
-      const r = this.world.mound.radius();
-      const dist = Math.hypot(this.player.x - p.x, this.player.z - p.z);
-      if (dist < r + 1.2 && this.sim.pile > 0) best = this.world.interactables.find((i) => i.type === 'pile');
+    if (best) return best;
+    // sin apuntar exactamente: montón al que estás pegado o tramo de cinta junto a ti
+    const px = this.player.x, pz = this.player.z;
+    let bp = null, bdist = Infinity;
+    for (const it of list) {
+      if (it.type !== 'pile') continue;
+      const p = it.pile;
+      const d = Math.hypot(px - p.x, pz - p.z) - this.sim.pileRadius(p);
+      if (d < 1.4 + (this.sim.usingCarrier ? 1.2 : 0) && d < bdist) { bdist = d; bp = it; }
     }
-    return best;
+    if (bp) return bp;
+    const bn = beltNearest(this.sim.beltGeo, px, pz);
+    if (bn.d < this.sim.beltGeo.width / 2 + 1.6) return { type: 'belt', i: -1, box: null };
+    return null;
   }
 
-  /** Devuelve la acción disponible para el objetivo: {label, hold, continuous?, run, info?} */
+  _carrierName() { return TRANSPORT[this.sim.carrier.tier].name.toLowerCase(); }
+
+  /** Acción disponible para el objetivo: { label, continuous, tick } o { info }. */
   _resolve(it) {
     if (!it) return null;
-    const sim = this.sim, H = sim.hands, C = this.cartSlot;
-    const cart = C ? sim.carts[C.i].holder : null;
-    const hand = this.hand;
-    const can = (from, to) => { const a = sim.avail(from); return a.count > 0 && sim.space(to, a.kind) > 0; };
-    const move = (from, to, label, opts = {}) => ({
-      label, hold: opts.hold ?? 0.25, anim: opts.anim || 'grab',
-      run: () => { const n = sim.transfer(from, to, opts.max); if (n) this._feedback(n, opts.verb || label, to, it); else this.audio.play('error'); return n; },
-    });
-    const pileBox = () => null;
+    const sim = this.sim, L = this.load;
+    const where = sim.usingCarrier ? `al ${this._carrierName()}` : 'en brazos';
     switch (it.type) {
       case 'pile': {
-        if (sim.pile <= 0) return { info: '¡El montón está vacío!' };
-        if (C) {
-          if (sim.space(C, 'dirty') <= 0) return { info: cart.count ? 'Carrito lleno o con otro tipo de ropa' : null };
-          return { label: `Llenar carrito (${fmt(sim.space(C, 'dirty'))} libres)`, continuous: true, work: null, tick: (dt) => this._stream({ t: 'pile' }, C, sim.cartCap * dt / 1.6, it) };
-        }
-        if (H.count && H.kind !== 'dirty') return { info: `Llevas ropa ${KIND_NAMES[H.kind]} (Q para soltar)` };
-        if (sim.space(hand, 'dirty') <= 0) return { info: 'Tienes los brazos llenos' };
-        return move({ t: 'pile' }, hand, `Coger brazada (${fmt(Math.min(sim.pile, sim.space(hand, 'dirty')))})`, { verb: 'Recogidas', hold: 0.35 });
+        const p = it.pile;
+        if (!p || p.count <= 0) return null;
+        const what = p.kind === 'boxers' ? 'calzoncillos' : p.kind === 'foam' ? 'ropa con espuma' : 'ropa sucia';
+        if (L.space <= 0) return { info: `¡Carga llena (${fmt(L.count)})! Llévala a una lavadora` };
+        return {
+          label: `Recoger ${what} ${where} · ${fmt(p.count)} en el montón`, continuous: true,
+          tick: (dt) => this._pickPile(p, dt),
+        };
       }
-      case 'hopper':
-        if (C && cart.kind === 'dirty' && cart.count) return move(C, { t: 'hopper' }, 'Vaciar carrito en la tolva', { hold: 0.5, anim: 'deposit', verb: 'A clasificar' });
-        if (H.kind === 'dirty' && H.count) return move(hand, { t: 'hopper' }, 'Echar a la tolva', { anim: 'deposit', verb: 'A clasificar' });
-        if (sim.hopper > 0 && !C) return { label: `Clasificar (${fmt(sim.hopper)} en tolva) — mantén`, continuous: true, work: 'sort', tick: (dt) => { const n = sim.sortWork(dt); if (n) { this.world.sorter.pulse(); this._sortFx(n); } } };
-        return { info: 'Tolva vacía: trae ropa sucia para clasificar' };
-      case 'bins':
-        if (sim.bins <= 0) return { info: 'No hay ropa clasificada todavía' };
-        if (C) return sim.space(C, 'sorted') > 0 ? { label: 'Cargar ropa clasificada en el carrito', continuous: true, tick: (dt) => this._stream({ t: 'bins' }, C, sim.cartCap * dt / 1.2, it) } : { info: 'El carrito no admite esta ropa' };
-        if (H.count && H.kind !== 'sorted') return { info: `Llevas ropa ${KIND_NAMES[H.kind]}` };
-        return move({ t: 'bins' }, hand, 'Coger ropa clasificada', { verb: 'Recogidas' });
+      case 'belt': {
+        const n = sim.beltAvailableNear(this.player.x, this.player.z, 2.6);
+        if (n <= 0) return { info: `Cinta transportadora · ${fmt(sim.beltCount)} prendas en camino` };
+        if (L.space <= 0) return { info: '¡Carga llena! Llévala a una lavadora' };
+        return { label: `Coger ropa de la cinta ${where} · ${fmt(n)} al alcance`, continuous: true, tick: (dt) => this._pickBelt(dt) };
+      }
       case 'washer': {
         const w = sim.washers[it.i];
-        if (!w.active) return { info: 'Hueco libre: compra una lavadora en la tienda (B)' };
-        const slot = { t: 'washer', i: it.i };
-        if (w.state === 'running') return { info: `${it.model.phase || 'Lavando'}… ${Math.ceil(w.cycle - w.t)} s` };
-        if (w.state === 'done') {
-          if (C) return can(slot, C) ? move(slot, C, 'Sacar ropa lavada al carrito', { hold: 0.5, verb: 'Al carrito' }) : { info: 'El carrito tiene otro tipo de ropa' };
-          if (H.count && H.kind !== 'wet') return { info: `Llevas ropa ${KIND_NAMES[H.kind]}` };
-          return move(slot, hand, 'Sacar ropa lavada', { verb: 'Recogidas' });
+        if (!w.active) return { info: 'Hueco libre: compra otra lavadora gigante en la tienda (B)' };
+        if (sim.now < w.foamUntil) return { info: `¡Lavadora ${it.i + 1} desbordada de espuma! Vuelve en ${Math.ceil(w.foamUntil - sim.now)} s` };
+        if (w.state === 'running') return { info: `Lavadora ${it.i + 1}: ${it.model.phase || 'lavando'}… ${Math.ceil(w.cycle - w.t)} s` };
+        const space = sim.washerSpace(it.i);
+        if (space <= 0) return { info: 'Lavadora llena: arrancando…' };
+        if (L.count <= 0) {
+          if (!sim.usingCarrier && sim.carrier.tier && sim.carrier.holder.count) return { info: `Tu ${this._carrierName()} está aparcado con ${fmt(sim.carrier.holder.count)} prendas (F para cogerlo)` };
+          return { info: `Lavadora ${it.i + 1} · ${w.load ? `${fmt(w.load)} cargadas · ` : ''}trae ropa sucia` };
         }
-        // vacía o cargada
-        if (C && cart.count && (cart.kind === 'dirty' || cart.kind === 'sorted') && sim.space(slot, cart.kind) > 0) return move(C, slot, `Cargar lavadora desde el carrito`, { hold: 0.5, anim: 'deposit', verb: 'A la lavadora' });
-        if (H.count && (H.kind === 'dirty' || H.kind === 'sorted') && sim.space(slot, H.kind) > 0) return move(hand, slot, 'Meter ropa en la lavadora', { anim: 'deposit', verb: 'A la lavadora' });
-        if (w.state === 'loaded') {
-          if (!w.detergent && !sim.mods.autoDetergent) {
-            if (sim.detergentDoses <= 0) return { info: 'Falta detergente: recárgalo en el estante 🧴' };
-            return { label: `Añadir detergente (${sim.detergentDoses} dosis)`, hold: 0.2, anim: 'pour', run: () => { if (sim.addDetergent(it.i)) { it.model.openDrawer(); this.audio.play('detergent'); this._bubbles(it.model); } } };
-          }
-          return { label: `▶ Iniciar ciclo de lavado (${fmt(w.load)})`, hold: 0.15, anim: 'press', run: () => { if (sim.startWasher(it.i)) this.audio.play('washerStart'); } };
-        }
-        return { info: 'Lavadora vacía: carga ropa sucia o clasificada' };
+        return {
+          label: `Meter ropa en la lavadora ${it.i + 1} · ${fmt(Math.min(L.count, space))}`, continuous: true,
+          tick: (dt) => this._deposit(it, dt),
+        };
       }
-      case 'dryer': {
-        const d = sim.dryers[it.i];
-        if (!d.active) return { info: 'Hueco libre: compra una secadora en la tienda (B)' };
-        const slot = { t: 'dryer', i: it.i };
-        if (d.state === 'running') return { info: `Secando… ${Math.ceil(d.cycle - d.t)} s` };
-        if (d.state === 'done') {
-          if (C) return can(slot, C) ? move(slot, C, 'Sacar ropa seca al carrito', { hold: 0.5, verb: 'Al carrito' }) : { info: 'El carrito tiene otro tipo de ropa' };
-          if (H.count && H.kind !== 'dry') return { info: `Llevas ropa ${KIND_NAMES[H.kind]}` };
-          return move(slot, hand, 'Sacar ropa seca', { verb: 'Recogidas' });
-        }
-        if (C && cart.kind === 'wet' && cart.count && sim.space(slot, 'wet') > 0) return move(C, slot, 'Cargar secadora desde el carrito', { hold: 0.5, anim: 'deposit', verb: 'A la secadora' });
-        if (H.kind === 'wet' && H.count && sim.space(slot, 'wet') > 0) return move(hand, slot, 'Meter ropa mojada', { anim: 'deposit', verb: 'A la secadora' });
-        if (d.state === 'loaded') return { label: `▶ Iniciar secado (${fmt(d.load)})`, hold: 0.15, anim: 'press', run: () => { if (sim.startDryer(it.i)) this.audio.play('washerStart'); } };
-        return { info: 'Secadora vacía: trae ropa lavada (mojada)' };
-      }
-      case 'foldIn': {
-        const f = sim.folds[it.i];
-        const slot = { t: 'foldIn', i: it.i };
-        if (C && cart.kind === 'dry' && cart.count) return move(C, slot, 'Descargar ropa seca en la mesa', { hold: 0.5, anim: 'deposit', verb: 'A doblar' });
-        if (H.kind === 'dry' && H.count) return move(hand, slot, 'Dejar ropa seca en la mesa', { anim: 'deposit', verb: 'A doblar' });
-        if (f.input > 0 && !C) return { label: `Doblar ropa (${fmt(f.input)}) — mantén`, continuous: true, work: 'fold', tick: (dt) => { const n = sim.foldWork(it.i, dt); if (n) { this.audio.play('fold'); this._float(`+${fmt(n)} dobladas`, '#ffffff'); } } };
-        return { info: 'Trae ropa seca para doblar' };
-      }
-      case 'foldOut': {
-        const f = sim.folds[it.i];
-        const slot = { t: 'foldOut', i: it.i };
-        if (f.output <= 0) return this._resolve({ ...it, type: 'foldIn' });
-        if (C) return sim.space(C, 'folded') > 0 ? move(slot, C, 'Cargar ropa doblada al carrito', { hold: 0.4, verb: 'Al carrito' }) : { info: 'El carrito tiene otro tipo de ropa' };
-        if (H.count && H.kind !== 'folded') return { info: `Llevas ropa ${KIND_NAMES[H.kind]}` };
-        return move(slot, hand, 'Coger ropa doblada', { verb: 'Recogidas' });
-      }
-      case 'storage':
-        if (C && cart.kind === 'folded' && cart.count) return move(C, { t: 'storage' }, 'Almacenar todo el carrito', { hold: 0.5, anim: 'deposit', verb: 'Almacenadas' });
-        if (H.kind === 'folded' && H.count) return move(hand, { t: 'storage' }, 'Almacenar ropa doblada', { anim: 'deposit', verb: 'Almacenadas' });
-        return { info: `Almacén: ${fmt(sim.stored)} prendas limpias` };
-      case 'detergent':
-        if (sim.detergentDoses >= 10) return { info: 'Ya tienes el detergente lleno (10 dosis)' };
-        return { label: 'Coger detergente (10 dosis)', hold: 0.3, anim: 'grab', run: () => { sim.refillDetergent(); this.audio.play('pickup'); this._float('🧴 Detergente 10/10', '#4fc3ff'); } };
-      case 'cart': {
-        const c = sim.carts[it.i].holder;
-        const slot = { t: 'cart', i: it.i };
-        if (H.count && sim.space(slot, H.kind) > 0) return { ...move(hand, slot, 'Echar al carrito', { anim: 'deposit', verb: 'Al carrito' }), alt: 'F: empujar' };
-        if (!H.count && c.count) return { ...move(slot, hand, 'Coger brazada del carrito', { verb: 'Recogidas' }), alt: 'F: empujar' };
-        return { info: 'F: empujar carrito', alt: 'F: empujar' };
-      }
-      case 'floor': {
-        const f = sim.floor.find((q) => q.id === it.id);
-        if (!f) return null;
-        const to = C || hand;
-        if (sim.space(to, f.kind) <= 0) return { info: `Ropa ${KIND_NAMES[f.kind]} en el suelo (${fmt(f.count)})` };
-        return move({ t: 'floor', i: f.id }, to, `Recoger ropa del suelo (${fmt(f.count)})`, { verb: 'Recogidas' });
-      }
-      default: return pileBox();
+      case 'carrier':
+        return { info: `F: usar ${this._carrierName()} (${fmt(sim.carrier.holder.count)} / ${fmt(sim.carrier.holder.cap)})` };
+      default: return null;
     }
   }
 
-  _stream(from, to, amount, it) {
-    this.workAcc += amount;
-    const n = Math.floor(this.workAcc);
+  _amount(dt, mul = 1) {
+    this.acc += this.sim.pickRate(this.load) * dt * mul;
+    const n = Math.floor(this.acc);
+    this.acc -= n;
+    return n;
+  }
+
+  _destPoint(out) {
+    if (this.sim.usingCarrier) return this.world.carrier.bedWorld(out);
+    const f = this.player.forward(_w);
+    return out.set(this.camera.position.x + f.x * 0.6, this.camera.position.y - 0.45, this.camera.position.z + f.z * 0.6);
+  }
+
+  _fly(from, to, opts = {}) {
+    this.world.physics.spawn({
+      type: pickFromMix(this.mixTable, Math.random()), variant: Math.random() < 0.5 ? 0 : 1,
+      x: from.x + (Math.random() - 0.5) * 0.5, y: from.y, z: from.z + (Math.random() - 0.5) * 0.5,
+      vx: (Math.random() - 0.5) * 2, vy: 2.5 + Math.random() * 2, vz: (Math.random() - 0.5) * 2,
+      target: to, swirl: opts.swirl ?? 1.5, homing: 3, life: 1.6, kind: 'dirty', scale: opts.scale ?? 0.8,
+    });
+  }
+
+  _pickPile(p, dt) {
+    const n = this._amount(dt);
     if (n <= 0) return;
-    this.workAcc -= n;
-    const got = this.sim.transfer(from, to, n);
-    if (got) { this.audio.play('pickup'); this._float(`+${fmt(got)}`, '#ffd23f', true); }
+    const got = this.sim.pickFromPile(p.id, this.slot, n);
+    if (!got) return;
+    this._pickedFx(got, () => this.world.piles.surfacePoint(p, _v, this.player.pos), p);
   }
 
-  _feedback(n, verb, to, it) {
-    this.audio.play(to.t === 'hands' ? 'pickup' : 'drop');
-    this._float(`${verb}: ${fmt(n)}`, to.t === 'storage' ? '#5cff8a' : '#ffd23f');
-    if (to.t === 'storage') { this.audio.play('coin'); const c = it.model?.center?.(_v); if (c) this.fx.spark.emit({ x: c.x, y: c.y, z: c.z, count: 40, spread: [2.5, 1, 0.5], vel: [0, 1.5, 0], velSpread: 1.5, life: 1, size: 0.2, sizeEnd: 0.02, palette: ['#5cff8a', '#ffd23f', '#ffffff'] }); }
+  _pickBelt(dt) {
+    const n = this._amount(dt, 1.15);
+    if (n <= 0) return;
+    const got = this.sim.pickFromBelt(this.player.x, this.player.z, 2.6, this.slot, n);
+    if (!got) return;
+    const bn = beltNearest(this.sim.beltGeo, this.player.x, this.player.z);
+    this._pickedFx(got, () => _v.set(bn.x, this.sim.beltGeo.height + 0.2, bn.z), null);
   }
 
-  _float(text, color, merge = false) { this.ui.floatText(text, color, merge); }
-
-  _sortFx(n) {
-    if (Math.random() > 0.35) return;
-    const s = this.world.sorter;
-    const from = s.hopperWorld(new THREE.Vector3());
-    const bin = Math.floor(Math.random() * 3);
-    const to = s.binWorld(bin, new THREE.Vector3());
-    const type = Math.floor(Math.random() * 11);
-    this.world.physics.spawn({ type, x: from.x, y: from.y, z: from.z, vx: (to.x - from.x) * 1.4, vy: 3.5, vz: (to.z - from.z) * 1.4, kind: 'dirty', flutter: 0.3, life: 1.2, scale: 0.6 });
-    this.audio.play('sort');
+  /** Prendas volando del origen a las manos/transporte + prendas que resbalan. */
+  _pickedFx(got, fromFn, pile) {
+    this.fxAcc += got;
+    const per = Math.max(1, this.sim.pickRate(this.load) / 14); // ~14 prendas visibles por segundo
+    let k = Math.min(4, Math.floor(this.fxAcc / per));
+    if (k > 0) {
+      this.fxAcc -= k * per;
+      const dest = this.sim.usingCarrier ? this.bedTarget : this.handTarget;
+      while (k-- > 0) {
+        this._fly(fromFn(), dest);
+        // la montaña reacciona: alguna prenda resbala ladera abajo
+        if (pile && Math.random() < 0.45) {
+          const s = this.world.piles.surfacePoint(pile, _w);
+          const dx = s.x - pile.x, dz = s.z - pile.z, d = Math.hypot(dx, dz) || 1;
+          this.world.physics.spawn({ type: pickFromMix(this.mixTable, Math.random()), x: s.x, y: s.y + 0.1, z: s.z, vx: dx / d * 1.5, vy: 0.5, vz: dz / d * 1.5, kind: 'dirty', flutter: 0.4, bounce: 0.2, life: 8 });
+        }
+      }
+    }
+    if (--this.sfxT <= 0) { this.audio.play('pickup', { gain: 0.8 }); this.sfxT = 8; }
+    if (!this.hands.action) this.hands.play('grab', 0.35);
+    this.ui.floatText(`+${fmt(got)}`, '#ffd23f', true);
   }
 
-  _bubbles(model) {
-    const p = model.worldPoint(-0.75, 2.6, 1.2);
-    this.fx.foam.emit({ x: p.x, y: p.y, z: p.z, count: 30, vel: [0, 0.8, 0], velSpread: 0.5, life: 2, size: 0.08, sizeEnd: 0.16, alpha: 0.9 });
+  _deposit(it, dt) {
+    const sim = this.sim;
+    const n = this._amount(dt, 1.6);
+    if (n <= 0) return;
+    const got = sim.depositToWasher(it.i, this.slot, n, null);
+    if (!got) return;
+    const m = it.model;
+    m.feed();
+    this.fxAcc += got;
+    const per = Math.max(1, sim.pickRate(this.load) * 1.6 / 16);
+    let k = Math.min(4, Math.floor(this.fxAcc / per));
+    if (k > 0) {
+      this.fxAcc -= k * per;
+      const mouth = m.mouth(it._mouth || (it._mouth = new THREE.Vector3()));
+      while (k-- > 0) this._fly(this._destPoint(_v), mouth, { swirl: 0.5, scale: 0.7 });
+    }
+    if (--this.sfxT <= 0) { this.audio.play('drop', { gain: 0.9 }); this.sfxT = 7; }
+    if (!this.hands.action) this.hands.play('deposit', 0.35);
+    this.ui.floatText(`🫧 ${fmt(got)} a lavar`, '#5cff8a', true);
   }
 
   /** Bucle de interacción. Devuelve el estado para la UI. */
   update(dt) {
     const inp = this.input;
     const sim = this.sim;
+    // objetivos de vuelo (se actualizan cada fotograma: las prendas persiguen las manos)
+    this._destPoint(this.handTarget);
+    if (sim.carrier.tier) this.world.carrier.bedWorld(this.bedTarget);
     if (!this.player.frozen) {
-      // F: agarrar / soltar carrito
-      if (inp.hit('KeyF')) this._toggleCart();
-      // Q: soltar lo que llevas
-      if (inp.hit('KeyQ') && sim.hands.count) {
+      if (inp.hit('KeyF')) this._toggleCarrier();
+      if (inp.hit('KeyQ') && this.load.count) {
         const f = this.player.forward(_v);
-        const n = sim.dropToFloor(this.hand, this.player.x + f.x * 1.2, this.player.z + f.z * 1.2);
-        if (n) { this.audio.play('drop'); this.hands.play('deposit'); this._float(`Soltadas: ${fmt(n)}`, '#ff9a3c'); }
+        const d = sim.usingCarrier ? (sim.carrier.tier === 4 ? 5.5 : 3) : 1.2;
+        const n = sim.dropToFloor(this.slot, this.player.x + f.x * d, this.player.z + f.z * d);
+        if (n) { this.audio.play('drop'); this.hands.play('deposit'); this.ui.floatText(`Soltadas: ${fmt(n)}`, '#ff9a3c'); }
       }
     }
     this.target = this.player.frozen ? null : this._pick();
     const act = this._resolve(this.target);
     this.action = act;
     const pressing = !this.player.frozen && (inp.down('KeyE') || inp.down('Mouse0'));
-    this.working = null;
     let progress = 0;
-    if (act && act.label && pressing) {
-      if (act.continuous) {
-        this.working = act.work || null;
-        act.tick(dt);
-        progress = -1;
-      } else {
-        this.holdT += dt;
-        progress = Math.min(1, this.holdT / Math.max(0.01, act.hold));
-        if (this.holdT >= act.hold && !this.fired) {
-          this.fired = true;
-          this.hands.play(act.anim || 'grab');
-          act.run();
-        }
-      }
-    } else { this.holdT = 0; this.fired = false; this.workAcc = 0; }
-    if (!pressing) this.fired = false;
-    // estado de las manos
-    const H = sim.hands;
-    this.hands.setCarry(H.kind, H.count, sim.armCap);
+    if (act && act.label && pressing) { act.tick(dt); progress = -1; }
+    else { this.acc = 0; this.fxAcc = 0; }
+    this.hands.setCarry('dirty', sim.usingCarrier ? 0 : sim.hands.count, sim.armCap);
     return { target: this.target, action: act, progress };
   }
 
-  _toggleCart() {
-    const sim = this.sim, p = this.player;
-    if (p.cartIndex >= 0) { p.cartIndex = -1; this.audio.play('click'); return; }
-    // carrito al que se apunta o el más cercano
-    let idx = this.target?.type === 'cart' ? this.target.i : -1;
-    if (idx < 0) {
-      let bd = 2.6;
-      sim.carts.forEach((c, i) => { const d = Math.hypot(c.x - p.x, c.z - p.z); if (d < bd) { bd = d; idx = i; } });
-    }
-    if (idx < 0) { this.ui.toast('No hay ningún carrito cerca', 'warn'); return; }
-    // las manos deben estar libres: lo que llevas va al carrito si cabe
-    if (sim.hands.count) {
-      const n = sim.transfer(this.hand, { t: 'cart', i: idx });
-      if (sim.hands.count) { this.ui.toast('Suelta lo que llevas (Q) o échalo al carrito', 'warn'); return; }
-      if (n) this._float(`Al carrito: ${fmt(n)}`, '#ffd23f');
-    }
-    p.cartIndex = idx;
+  _toggleCarrier() {
+    const sim = this.sim, p = this.player, c = sim.carrier;
+    if (!c.tier) { this.ui.toast('Aún no tienes transporte: cómpralo en la tienda (B)', 'warn'); return; }
+    if (c.attached) { sim.parkCarrier(); this.audio.play('click'); this.ui.toast(`${TRANSPORT[c.tier].name} aparcado (F para cogerlo)`, 'info'); return; }
+    if (Math.hypot(c.x - p.x, c.z - p.z) > CARRIER_OFFSET[c.tier] + 3.2) { this.ui.toast(`Tu ${this._carrierName()} está lejos: acércate a él`, 'warn'); return; }
+    if (!sim.attachCarrier()) { this.ui.toast('No cabe lo que llevas: suéltalo (Q) o mételo en una lavadora', 'warn'); return; }
+    // colocarse en el asa (o en el asiento) mirando en la dirección del transporte
+    const off = CARRIER_OFFSET[c.tier];
+    p.yaw = c.yaw + Math.PI;
+    p.pos.x = c.x - Math.sin(c.yaw) * off; p.pos.z = c.z - Math.cos(c.yaw) * off;
     this.audio.play('click');
   }
 }

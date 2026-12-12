@@ -60,8 +60,8 @@ export function garmentColor(type, kind, r, out = new THREE.Color(), palette = n
  * se lea como un amasijo de ropa (y no como una superficie lisa).
  */
 const PATCH_CACHE = new Map();
-export function patchTexture(mix, kind = 'dirty', seed = 1) {
-  const key = JSON.stringify(mix) + kind + seed;
+export function patchTexture(mix, kind = 'dirty', seed = 1, palette = null) {
+  const key = JSON.stringify(mix) + kind + seed + (palette || '');
   if (PATCH_CACHE.has(key)) return PATCH_CACHE.get(key);
   const S = 512;
   const cv = document.createElement('canvas'); cv.width = cv.height = S;
@@ -72,7 +72,7 @@ export function patchTexture(mix, kind = 'dirty', seed = 1) {
   g.fillStyle = '#3b3128'; g.fillRect(0, 0, S, S);
   for (let i = 0; i < 900; i++) {
     const type = pickFromMix(table, rand());
-    garmentColor(type, kind, rand(), c);
+    garmentColor(type, kind, rand(), c, palette);
     const x = rand() * S, y = rand() * S, w = 14 + rand() * 46, h = 8 + rand() * 26, a = rand() * Math.PI;
     for (const [ox, oy] of [[0, 0], [S, 0], [-S, 0], [0, S], [0, -S]]) { // mosaico sin costuras
       g.save(); g.translate(x + ox, y + oy); g.rotate(a);
@@ -141,8 +141,8 @@ export class GarmentBatch {
  * visual se anima suavemente hacia el tamaño correspondiente.
  */
 export class MoundPile {
-  constructor({ x, z, r, mix, maxInstances = 4000, castShadow = false, kind = 'dirty', seed = 1, baseCount = 1_000_000, heightScale = 0.75, coreColor = '#5b4a3a' }) {
-    this.x = x; this.z = z; this.R = r;
+  constructor({ x, z, r, mix, maxInstances = 4000, castShadow = false, kind = 'dirty', seed = 1, baseCount = 1_000_000, heightScale = 0.75, coreColor = '#5b4a3a', maxH = Infinity, palette = null }) {
+    this.x = x; this.z = z; this.R = r; this.maxH = maxH;
     this.kind = kind;
     this.baseCount = baseCount;
     this.heightScale = heightScale;
@@ -154,6 +154,8 @@ export class MoundPile {
     this.lodTimer = 0;
     this.camPos = new THREE.Vector3();
     const rand = rng(seed * 1337 + 11);
+    // contorno irregular (lóbulos): ninguna montaña es una cúpula perfecta
+    this.lob = [rand() * 6.28, rand() * 6.28, rand() * 6.28, 0.07 + rand() * 0.06, 0.04 + rand() * 0.05];
     const table = buildMixTable(mix);
     this.samples = [];
     for (let i = 0; i < maxInstances; i++) {
@@ -167,7 +169,7 @@ export class MoundPile {
         type, variant: rand() < 0.5 ? 0 : 1,
         yaw: rand() * Math.PI * 2, tilt: (rand() - 0.5) * 0.9, roll: (rand() - 0.5) * 0.9,
         lift: rand() * 0.12, sc: 0.85 + rand() * 0.35,
-        color: garmentColor(type, kind, cr, new THREE.Color()),
+        color: garmentColor(type, kind, cr, new THREE.Color(), palette),
         id: -1, lod: -1,
         order: rand(),
       });
@@ -182,11 +184,12 @@ export class MoundPile {
       // mismo perfil que heightAt(): las prendas de la superficie quedan siempre por encima
       const r = Math.min(1, Math.hypot(_p.x, _p.z));
       const n = 1 + (Math.sin(_p.x * 7 + seed) * Math.cos(_p.z * 6) * 0.04) + Math.sin(_p.x * 17 + _p.z * 13) * 0.02;
-      p.setXYZ(i, _p.x * n, Math.pow(Math.max(0, 1 - r * r), 0.85) * n, _p.z * n);
+      const L = this.lobe(Math.atan2(_p.z, _p.x));
+      p.setXYZ(i, _p.x * n * L, Math.pow(Math.max(0, 1 - r * r), 0.85) * n, _p.z * n * L);
     }
     coreGeo.computeVertexNormals();
     const fab = cloneSet(fabric(13), 10, 5);
-    this.coreMat = new THREE.MeshStandardMaterial({ color: '#ffffff', map: patchTexture(mix, kind, seed), normalMap: fab.normalMap, normalScale: new THREE.Vector2(1.2, 1.2), roughness: 1 });
+    this.coreMat = new THREE.MeshStandardMaterial({ color: '#ffffff', map: patchTexture(mix, kind, seed, palette), normalMap: fab.normalMap, normalScale: new THREE.Vector2(1.2, 1.2), roughness: 1 });
     this.core = new THREE.Mesh(coreGeo, this.coreMat);
     this.core.castShadow = true;
     this.core.receiveShadow = true;
@@ -205,14 +208,17 @@ export class MoundPile {
     this.targetF = this.sizeFactor(this.count);
   }
 
+  /** Factor de radio según el ángulo (lóbulos). */
+  lobe(a) { const l = this.lob; return 1 + l[3] * Math.sin(3 * a + l[0]) + l[4] * Math.sin(5 * a + l[1]) + 0.03 * Math.sin(2 * a + l[2]); }
+
   radius(f = this.f) { return this.R * (0.3 + 0.7 * Math.min(f, 1)) * (f > 1 ? Math.pow(f, 0.6) : 1); }
-  peak(f = this.f) { return this.R * this.heightScale * f; }
+  peak(f = this.f) { return Math.min(this.maxH, this.R * this.heightScale * f); }
 
   /** Altura de la superficie en coordenadas del mundo (0 fuera de la montaña). */
   heightAt(wx, wz, f = this.f) {
     if (f <= 0) return 0;
-    const R = this.radius(f);
     const dx = wx - this.x, dz = wz - this.z;
+    const R = this.radius(f) * this.lobe(Math.atan2(dz, dx));
     const d2 = (dx * dx + dz * dz) / (R * R);
     if (d2 >= 1) return 0;
     return this.peak(f) * Math.pow(1 - d2, 0.85);
@@ -237,7 +243,8 @@ export class MoundPile {
         if (s.id >= 0) { this.batch.release(s.id); s.id = -1; s.lod = -1; }
         continue;
       }
-      const wx = this.x + s.u * R, wz = this.z + s.v * R;
+      const Ls = s.L ?? (s.L = this.lobe(Math.atan2(s.v, s.u)));
+      const wx = this.x + s.u * R * Ls, wz = this.z + s.v * R * Ls;
       const h = this.heightAt(wx, wz, f);
       const dist = camPos ? Math.hypot(wx - camPos.x, wz - camPos.z) : 0;
       const lod = dist > 22 ? 1 : 0;
@@ -251,7 +258,7 @@ export class MoundPile {
       _q.multiply(_q2);
       const sc = s.sc * (f < 0.3 ? 0.9 : 1);
       _s.set(sc, sc, sc);
-      _p.set(s.u * R, h + 0.02 + s.lift * Math.min(1, f) * 0.5 - (s.rr > 0.98 ? 0.05 : 0), s.v * R);
+      _p.set(s.u * R * Ls, h + 0.02 + s.lift * Math.min(1, f) * 0.5 - (s.rr > 0.98 ? 0.05 : 0), s.v * R * Ls);
       _m.compose(_p, _q, _s);
       this.batch.mesh.setMatrixAt(s.id, _m);
     }
@@ -557,4 +564,79 @@ class MiniDisplay {
   }
 
   clear() { for (const it of this.items) if (it.id >= 0) { this.batch.release(it.id); it.id = -1; } this.shown = 0; }
+}
+
+/**
+ * Muchos montoncitos de ropa (pasillos, ropa soltada) en UN solo BatchedMesh.
+ * Cada montón muestra un número acotado de prendas en forma de cúpula; el
+ * número visible y el tamaño siguen al contador real.
+ */
+export class HeapField {
+  constructor(maxInstances = 3000) {
+    this.batch = new GarmentBatch(maxInstances, { castShadow: false, name: 'heaps' });
+    this.mesh = this.batch.mesh;
+    this.heaps = new Map();
+  }
+
+  /** opts: { id, x, z, R, H, base, mix, kind, palette, seed, slots } */
+  add(o) {
+    const rand = rng((o.seed || 1) * 31 + 7);
+    const table = buildMixTable(o.mix);
+    const slots = o.slots || 28;
+    const items = [];
+    for (let i = 0; i < slots; i++) {
+      const type = pickFromMix(table, rand());
+      const a = rand() * Math.PI * 2, rr = Math.sqrt(rand());
+      items.push({
+        type, variant: rand() < 0.5 ? 0 : 1, u: Math.cos(a) * rr, v: Math.sin(a) * rr, rr,
+        yaw: rand() * 6.28, tilt: (rand() - 0.5) * 1.2, roll: (rand() - 0.5) * 1.2, lift: rand(), sc: 0.8 + rand() * 0.45,
+        order: rand(), color: garmentColor(type, o.kind || 'dirty', rand(), new THREE.Color(), o.palette || null), id: -1,
+      });
+    }
+    items.sort((p, q) => p.order - q.order);
+    const h = { ...o, items, count: -1, f: 0 };
+    this.heaps.set(o.id, h);
+    return h;
+  }
+
+  remove(id) {
+    const h = this.heaps.get(id);
+    if (!h) return;
+    for (const it of h.items) if (it.id >= 0) { this.batch.release(it.id); it.id = -1; }
+    this.heaps.delete(id);
+  }
+
+  heightAt(h, wx, wz) {
+    if (h.f <= 0) return 0;
+    const R = h.R * (0.35 + 0.65 * Math.min(1, h.f)) * (h.f > 1 ? Math.pow(h.f, 0.5) : 1);
+    const dx = wx - h.x, dz = wz - h.z;
+    const d2 = (dx * dx + dz * dz) / (R * R);
+    if (d2 >= 1) return 0;
+    return h.H * Math.min(1.6, h.f) * Math.pow(1 - d2, 0.9);
+  }
+
+  set(id, count) {
+    const h = this.heaps.get(id);
+    if (!h || h.count === count) return;
+    h.count = count;
+    const f = count <= 0 ? 0 : Math.min(1.8, Math.max(0.15, Math.cbrt(count / h.base)));
+    h.f = f;
+    const R = h.R * (0.35 + 0.65 * Math.min(1, f)) * (f > 1 ? Math.pow(f, 0.5) : 1);
+    const show = count <= 0 ? 0 : Math.min(h.items.length, Math.max(1, Math.min(count, Math.ceil(h.items.length * Math.min(1, 0.25 + f * 0.75)))));
+    h.items.forEach((it, k) => {
+      if (k >= show) { if (it.id >= 0) { this.batch.release(it.id); it.id = -1; } return; }
+      const geo = this.batch.geoId(it.type, it.variant, 0);
+      if (it.id < 0) { it.id = this.batch.alloc(geo); if (it.id < 0) return; this.batch.set(it.id, null, null, it.color); }
+      const wx = h.x + it.u * R, wz = h.z + it.v * R;
+      const y = this.heightAt(h, wx, wz) * (0.55 + it.lift * 0.4) + 0.02;
+      _e.set(it.tilt, it.yaw, it.roll);
+      _q.setFromEuler(_e);
+      _s.setScalar(it.sc * (h.scale || 1));
+      _p.set(wx, y, wz);
+      _m.compose(_p, _q, _s);
+      this.batch.mesh.setMatrixAt(it.id, _m);
+    });
+  }
+
+  dispose() { this.batch.dispose(); }
 }

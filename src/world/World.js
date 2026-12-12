@@ -4,20 +4,23 @@ import * as T from '../render/textures.js';
 import { cloneSet } from '../render/textures.js';
 import { getTheme } from './themes.js';
 import { M, box, cyl, sphere, sign, palm, batchStatic, neonText, pipeRun } from './props.js';
-import { MoundPile, ClothPhysics, MiniPiles } from '../render/GarmentField.js';
-import { WasherModel, DryerModel, SorterModel, FoldTableModel, RackModel, DetergentShelfModel, CartModel, FloorPiles, makeStyle } from './machines.js';
+import { ClothPhysics, MiniPiles } from '../render/GarmentField.js';
+import { WasherModel, makeStyle } from './machines.js';
 import { NavGrid, RobotView } from './robots.js';
-import { storageRacks, footprintAABB } from '../sim/levels.js';
-import { KINDS } from '../sim/garments.js';
+import { footprintAABB } from '../sim/levels.js';
+import { PileViews } from './PileViews.js';
+import { ConveyorModel } from './Conveyor.js';
+import { CarrierView } from './Carrier.js';
+import { FoamField } from './Foam.js';
+import { RankingBoard } from './RankingBoard.js';
 
 const PI = Math.PI;
 export const DOOR_W = 10;
 export const DOOR_H = 8.5;
-export const KIND_NAMES = Object.fromEntries(Object.entries(KINDS).map(([k, v]) => [k, v.name.toLowerCase()]));
 
 export class World {
-  constructor({ renderer, level, sim, quality, fx }) {
-    this.r = renderer; this.level = level; this.sim = sim; this.q = quality; this.fx = fx;
+  constructor({ renderer, level, sim, quality, fx, rankings }) {
+    this.r = renderer; this.level = level; this.sim = sim; this.q = quality; this.fx = fx; this.rankings = rankings;
     this.theme = getTheme(level.theme);
     this.W = level.size[0]; this.D = level.size[1]; this.H = level.height;
     this.group = new THREE.Group(); this.group.name = 'level';
@@ -57,58 +60,65 @@ export class World {
       solidBox: (x, z, hx, hz) => this.colliders.push({ minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz, maxY: 0.5, kind: 'decor' }),
     };
     theme.decor(ctx);
-    // ropa: montón principal, mini-montones y física
+    // ropa: TODAS las montañas y montones del nivel, mini-montones y física
     this.minis = new MiniPiles(this.q.mini);
     this.group.add(this.minis.mesh);
-    const pile = level.pile;
-    this.mound = new MoundPile({ x: pile.x, z: pile.z, r: pile.r, mix: level.mix, maxInstances: this.q.mound, castShadow: this.r.qualityName === 'high', seed: level.id, baseCount: level.startClothes });
-    this.mound.setCount(this.sim.pile);
-    this.mound.f = this.mound.targetF;
-    this.group.add(this.mound.group);
+    const castPiles = this.r.qualityName === 'high';
+    this.piles = new PileViews({ group: this.group, sim: this.sim, level, quality: this.q, castShadow: castPiles });
+    this.piles.sync(0, new THREE.Vector3(level.spawn.x, 1.7, level.spawn.z), false);
     this.physics = new ClothPhysics({
       maxBodies: this.q.physics, maxLoose: this.q.loose,
       bounds: { minX: -W / 2 + 0.3, maxX: W / 2 - 0.3, minZ: -D / 2 + 0.3, maxZ: D / 2 - 0.3, maxY: H - 0.3, openNorth: (x) => this.doorOpen > 0.5 && Math.abs(x - level.dockX) < DOOR_W / 2 },
       heightAt: (x, z) => this._physHeight(x, z),
     });
     this.group.add(this.physics.mesh);
-    // máquinas
+    // máquinas, cinta y transporte
     ctx.minis = this.minis;
     ctx.waterColor = level.theme === 'volcan' ? '#ff8a3a' : level.theme === 'neon' ? '#3affd9' : '#3fa4ff';
     ctx.onMachineAppear = (m) => this._machineAppear(m);
     const machineGroup = new THREE.Group(); this.group.add(machineGroup);
-    const mctx = { ...ctx, group: machineGroup };
+    const mctx = this.mctx = { ...ctx, group: machineGroup };
+    mctx.onFoamBurst = (model, washer) => this.onEvent?.('foamBurst', { model, washer });
     this.style = makeStyle(theme);
     this.washers = this.sim.washers.map((w, i) => new WasherModel(mctx, w, this.style, i));
-    this.dryers = this.sim.dryers.map((d, i) => new DryerModel(mctx, d, this.style, i));
-    this.sorter = new SorterModel(mctx, level.sorting, this.style);
-    this.folds = this.sim.folds.map((f, i) => new FoldTableModel(mctx, f, this.style, i));
-    const racks = storageRacks(level.storage);
-    this.racks = racks.map((p, i) => new RackModel(mctx, p, i, racks.length));
-    this.detergents = level.detergent.map((p, i) => new DetergentShelfModel(mctx, p, i));
-    this.carts = this.sim.carts.map((c, i) => new CartModel(mctx, c, i, this.style));
-    this.floorPiles = new FloorPiles(mctx);
+    this.conveyor = new ConveyorModel(mctx, this.sim, this.style);
+    this.carrier = new CarrierView(mctx, this.sim, this.style);
+    this.foam = new FoamField(this.group, this.sim, (x, z) => this.piles.heightAt(x, z));
     this.robotViews = new Map();
-    // colisiones de estaciones
+    this._rankingBoards();
+    // colisiones
     const pad = 0.05;
-    this.sim.washers.forEach((w) => this.colliders.push({ ...footprintAABB('washer', w.x, w.z, w.rot, pad), maxY: 2.9, kind: 'washer', ref: w, activeOnly: true }));
-    this.sim.dryers.forEach((d) => this.colliders.push({ ...footprintAABB('dryer', d.x, d.z, d.rot, pad), maxY: 2.9, kind: 'dryer', ref: d, activeOnly: true }));
-    this.sim.folds.forEach((f) => this.colliders.push({ ...footprintAABB('fold', f.x, f.z, f.rot, pad), maxY: 1.0, kind: 'fold' }));
-    this.colliders.push({ ...footprintAABB('sorting', level.sorting.x, level.sorting.z, level.sorting.rot, -0.1), maxY: 1.2, kind: 'sorter' });
-    racks.forEach((p) => this.colliders.push({ ...footprintAABB('rack', p.x, p.z, p.rot, 0), maxY: 3.7, kind: 'rack' }));
-    level.detergent.forEach((p) => this.colliders.push({ ...footprintAABB('detergent', p.x, p.z, p.rot, 0), maxY: 2.3, kind: 'detergent' }));
-    // navegación para robots
+    this.sim.washers.forEach((w) => this.colliders.push({ ...footprintAABB('washer', w.x, w.z, w.rot, pad), maxY: 4.6, kind: 'washer', ref: w, activeOnly: true }));
+    for (const c of this.conveyor.colliders) this.colliders.push(c);
+    // navegación para robots (las montañas se pueden pisar)
     this.nav = new NavGrid(W, D, 0.5);
     for (const c of this.colliders) if (c.kind !== 'wall') this.nav.blockRect(c.minX, c.minZ, c.maxX, c.maxZ, 0.45);
-    this.nav.blockRect(pile.x - pile.r * 0.75, pile.z - pile.r * 0.75, pile.x + pile.r * 0.75, pile.z + pile.r * 0.75, 0);
-    for (const p of [...this.sim.washers.map((w) => w.access), ...this.sim.dryers.map((d) => d.access), ...this.sim.folds.map((f) => f.access), this.sim.sorterAccess, ...this.sim.storageAccess, this.sim.pileAccess, level.robotDock]) this.nav.unblockCircle(p.x, p.z, 0.6);
+    for (const w of this.sim.washers) this.nav.unblockCircle(w.access.x, w.access.z, 0.6);
+    this.nav.unblockCircle(level.robotDock.x, level.robotDock.z, 0.8);
     this.sim.nav = { path: (a, b) => this.nav.path(a, b) };
-    // interactuables
-    this._registerInteractables();
+    // interactuables fijos
+    this.washers.forEach((m, i) => this.interactables.push({ type: 'washer', i, box: m.box, model: m }));
+    this.conveyor.boxes.forEach((box3, i) => this.interactables.push({ type: 'belt', i, box: box3 }));
     // fusionar decoración estática (lo animado queda fuera de la fusión)
     for (const a of this.animated) if (a.obj?.userData) a.obj.userData.dynamic = true;
     const stats = batchStatic(this.staticGroup);
     this.batchStats = stats;
-    this.lastRobotSync = 0;
+  }
+
+  _rankingBoards() {
+    const { W, D, H, level } = this;
+    const w = Math.min(W * 0.3, (H - 3.2) / 0.5625, 20);
+    const h = w * 0.5625;
+    const y = Math.max(h / 2 + 3.2, H - 1.0 - h / 2);
+    this.ranking = new RankingBoard(this.rankings, { w, accent: this.theme.machine?.glow || '#ff3b6b' });
+    // muro norte (lejos del muelle) y muro sur (detrás del punto de inicio)
+    const nx = level.dockX > 0 ? -W / 4 : W / 4;
+    this.ranking.root.position.set(Math.max(-W / 2 + w / 2 + 1, Math.min(W / 2 - w / 2 - 1, nx)), y, -D / 2 + 0.45);
+    this.group.add(this.ranking.root);
+    const b2 = this.ranking.root.clone();
+    b2.position.set(0, y, D / 2 - 0.45); b2.rotation.y = PI;
+    this.group.add(b2);
+    this.ranking2 = b2;
   }
 
   _sky() {
@@ -348,38 +358,28 @@ export class World {
     }
   }
 
-  _registerInteractables() {
-    const I = this.interactables;
-    this.washers.forEach((m, i) => I.push({ type: 'washer', i, box: m.box, model: m }));
-    this.dryers.forEach((m, i) => I.push({ type: 'dryer', i, box: m.box, model: m }));
-    I.push({ type: 'hopper', box: this.sorter.hopperBox, model: this.sorter });
-    I.push({ type: 'bins', box: this.sorter.binsBox, model: this.sorter });
-    this.folds.forEach((m, i) => { I.push({ type: 'foldIn', i, box: m.inBox, model: m }); I.push({ type: 'foldOut', i, box: m.outBox, model: m }); });
-    this.racks.forEach((m, i) => I.push({ type: 'storage', i, box: m.box, model: m }));
-    this.detergents.forEach((m, i) => I.push({ type: 'detergent', i, box: m.box, model: m }));
-    this.carts.forEach((m, i) => I.push({ type: 'cart', i, box: m.box, model: m }));
-    this.pileBox = new THREE.Box3();
-    I.push({ type: 'pile', box: this.pileBox });
-  }
-
-  /** Lista de interactuables actual (incluye ropa en el suelo). */
+  /** Interactuables actuales: lavadoras, cinta, cada montón y el transporte aparcado. */
   getInteractables() {
-    const fl = this.floorPiles.list().map((d) => ({ type: 'floor', id: d.id, box: d.box }));
-    return fl.length ? this.interactables.concat(fl) : this.interactables;
-  }
-
-  // ------------------------------------------------------------- consultas
-  heightAt(x, z) { return this.mound.heightAt(x, z); }
-
-  _physHeight(x, z) {
-    const h = this.mound.heightAt(x, z);
-    const out = this._ph || (this._ph = { h: 0, onMound: false, n: new THREE.Vector3() });
-    out.h = h; out.onMound = h > 0.01;
-    if (out.onMound) this.mound.normalAt(x, z, out.n); else out.n.set(0, 1, 0);
+    const out = this.interactables.slice();
+    for (const v of this.piles.views.values()) if (v.pile.count > 0) out.push({ type: 'pile', id: v.pile.id, box: v.box, pile: v.pile });
+    const c = this.sim.carrier;
+    if (c.tier > 0 && !c.attached) out.push({ type: 'carrier', box: this.carrier.box });
     return out;
   }
 
-  /** Puntos de colisión para el jugador (las máquinas inactivas no bloquean). */
+  // ------------------------------------------------------------- consultas
+  heightAt(x, z) { return this.piles.heightAt(x, z); }
+
+  _physHeight(x, z) {
+    const h = this.piles.heightAt(x, z);
+    const out = this._ph || (this._ph = { h: 0, onMound: false, n: new THREE.Vector3() });
+    out.h = h; out.onMound = h > 0.01;
+    const m = out.onMound ? this.piles.moundAt(x, z) : null;
+    if (m) m.normalAt(x, z, out.n); else out.n.set(0, 1, 0);
+    return out;
+  }
+
+  /** Colisiones para el jugador (las máquinas inactivas no bloquean). */
   solidColliders() {
     return this.colliders.filter((c) => !c.activeOnly || c.ref.active);
   }
@@ -399,36 +399,27 @@ export class World {
     this.time += dt;
     const sim = this.sim;
     const cam = camera.position;
-    // montón principal: el contador visual puede ir retrasado (camión en camino)
-    this.mound.setCount(Math.max(0, sim.pile - (this.visualPileOffset || 0)));
-    this.mound.update(dt, cam);
-    const R = this.mound.radius(), Hm = this.mound.peak();
-    this.pileBox.min.set(this.level.pile.x - R, 0, this.level.pile.z - R);
-    this.pileBox.max.set(this.level.pile.x + R, Math.max(0.6, Hm), this.level.pile.z + R);
+    this.piles.sync(dt, cam, true);
     this.physics.update(dt);
-    this.minis.batch.mesh; // (las actualizaciones se aplican al vuelo)
     // máquinas
-    const near = (m, d = 3.6) => {
+    const near = (m, d = 5.2) => {
       const p = m.root.position;
       if (player && Math.hypot(player.x - p.x, player.z - p.z) < d) return true;
-      for (const r of sim.robots) if (Math.hypot(r.x - p.x, r.z - p.z) < 2.6 && r.state === 'act') return true;
+      for (const r of sim.robots) if (Math.hypot(r.x - p.x, r.z - p.z) < 3.6 && r.state === 'act') return true;
       return false;
     };
     for (let i = 0; i < this.washers.length; i++) this.washers[i].update(dt, sim.washers[i], near(this.washers[i]));
-    for (let i = 0; i < this.dryers.length; i++) this.dryers[i].update(dt, sim.dryers[i], near(this.dryers[i]));
-    this.sorter.update(dt, sim);
-    for (let i = 0; i < this.folds.length; i++) this.folds[i].update(dt, sim.folds[i], sim);
-    const perRack = Math.max(20000, Math.ceil(sim.introduced / this.racks.length));
-    for (const r of this.racks) r.update(sim.stored, perRack);
-    for (let i = 0; i < this.carts.length; i++) this.carts[i].update(dt, sim.carts[i], KIND_NAMES, player?.cartIndex === i);
-    this.floorPiles.sync(sim.floor);
+    this.conveyor.update(dt, sim);
+    this.carrier.update(dt, sim.usingCarrier && player?.ridingVehicle);
+    this.foam.update(dt);
+    this.ranking.update(dt);
     // robots
     const seen = new Set();
     for (const r of sim.robots) {
       seen.add(r.id);
       let v = this.robotViews.get(r.id);
       if (!v) { v = new RobotView({ group: this.group, sim }, r); this.robotViews.set(r.id, v); this.onEvent?.('robotSpawn', r); this.fx.spark.emit({ x: r.x, y: 1, z: r.z, count: 60, spread: [0.5, 1, 0.5], velSpread: 2.5, life: 1, size: 0.2, sizeEnd: 0, palette: ['#4fc3ff', '#ff5c8a', '#ffffff'] }); }
-      v.update(dt, r, (x, z) => this.mound.heightAt(x, z));
+      v.update(dt, r, (x, z) => this.piles.heightAt(x, z));
     }
     for (const [id, v] of this.robotViews) if (!seen.has(id)) { const p = v.root.position; this.fx.spark.emit({ x: p.x, y: 1, z: p.z, count: 50, spread: [0.5, 1, 0.5], velSpread: 2, life: 0.8, size: 0.2, sizeEnd: 0, color: '#ff5c8a' }); v.dispose(); this.robotViews.delete(id); }
     // puerta del muelle y alarma
@@ -472,7 +463,7 @@ export class World {
         for (const m of ms) { for (const k of ['map', 'normalMap', 'roughnessMap', 'emissiveMap']) if (m[k] && !m[k].userData?.shared) m[k].dispose?.(); }
       }
     });
-    this.mound.dispose(); this.physics.dispose(); this.minis.dispose();
+    this.piles.dispose(); this.physics.dispose(); this.minis.dispose(); this.conveyor.dispose(); this.carrier.dispose(); this.foam.dispose(); this.ranking.dispose();
     this.r.scene.fog = null;
   }
 }

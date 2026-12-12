@@ -10,9 +10,9 @@ import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
 export const QUALITY = {
-  low: { pixelRatio: 0.75, shadowMap: 1024, shadows: true, bloom: false, smaa: false, mound: 1500, mini: 3500, physics: 400, loose: 700 },
-  medium: { pixelRatio: 1, shadowMap: 2048, shadows: true, bloom: true, smaa: false, mound: 3200, mini: 5000, physics: 700, loose: 1300 },
-  high: { pixelRatio: 1.5, shadowMap: 4096, shadows: true, bloom: true, smaa: true, mound: 5500, mini: 7000, physics: 900, loose: 1800 },
+  low: { pixelRatio: 0.75, shadowMap: 1024, shadows: true, bloom: false, smaa: false, mound: 4000, heaps: 2000, mini: 3500, physics: 400, loose: 700 },
+  medium: { pixelRatio: 1, shadowMap: 2048, shadows: true, bloom: true, smaa: false, mound: 9000, heaps: 3000, mini: 5000, physics: 700, loose: 1300 },
+  high: { pixelRatio: 1.5, shadowMap: 4096, shadows: true, bloom: true, smaa: true, mound: 15000, heaps: 4200, mini: 7000, physics: 900, loose: 1800 },
 };
 
 export class Renderer {

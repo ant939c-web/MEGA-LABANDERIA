@@ -32,18 +32,28 @@ export class Director {
 
   clear() {
     if (this.truck) { this.world?.group.remove(this.truck.root); this.truck.dispose(); this.truck = null; }
-    this.queue = []; this.active = null; this.camActive = false; this.camBlend = 0;
-    if (this.world) { this.world.setAlarm(false); this.world.setDoor(false); this.world.visualPileOffset = 0; }
+    this.queue = []; this.active = null; this.camActive = false; this.camBlend = 0; this.dropTasks = [];
+    if (this.world) { this.world.setAlarm(false); this.world.setDoor(false); this.world.piles.offsets.clear(); }
     this.ui?.hideCinematic?.();
   }
 
   get busy() { return !!this.active; }
   get pendingTrucks() { return this.queue.filter((q) => q.type === 'truck').length + (this.active?.type === 'truck' ? 1 : 0); }
 
-  /** Encola un camión. Si la cola está llena, se fusiona con el último. */
-  enqueueTruck({ amount, user, giftName }) {
-    this.world.visualPileOffset = (this.world.visualPileOffset || 0) + amount;
-    const pending = this.queue.filter((q) => q.type === 'truck');
+  // ---- desfase visual: prendas ya contadas que aún "vienen de camino" ----
+  _hide(pileId, n) { if (pileId == null || n <= 0) return; const o = this.world.piles.offsets; o.set(pileId, (o.get(pileId) || 0) + n); }
+  _reveal(pileId, n) {
+    const o = this.world.piles.offsets;
+    if (pileId == null || !o.has(pileId)) return;
+    const v = o.get(pileId) - n;
+    if (v > 0) o.set(pileId, v); else o.delete(pileId);
+  }
+  _pile(id) { return this.world.sim.pile(id); }
+
+  /** Encola un camión que descarga en el montón `pileId` (montaña del muelle). */
+  enqueueTruck({ amount, user, giftName, pileId }) {
+    this._hide(pileId, amount);
+    const pending = this.queue.filter((q) => q.type === 'truck' && q.pileId === pileId);
     if (pending.length >= this.maxQueue) {
       const last = pending[pending.length - 1];
       last.amount += amount;
@@ -51,38 +61,107 @@ export class Director {
       last.combo++;
       return;
     }
-    this.queue.push({ type: 'truck', amount, users: [user.nickname], user, giftName, combo: 1 });
+    this.queue.push({ type: 'truck', amount, users: [user.nickname], user, giftName, combo: 1, pileId });
   }
 
-  /** Lluvia de ropa desde el techo sobre el montón (añadir ropa). */
-  clothesRain(amount, user) {
+  /** Lluvia de ropa desde el techo sobre un montón (nuevo o existente). */
+  clothesRain(amount, pile, { boxers = false } = {}) {
     const w = this.world;
-    w.visualPileOffset = (w.visualPileOffset || 0) + amount;
-    const p = w.level.pile;
-    const n = Math.min(160, 20 + Math.floor(Math.log10(amount + 1) * 30));
-    this._dropTask({ total: amount, n, dur: 2.2, origin: () => this.tmpV.set(p.x + (Math.random() - 0.5) * p.r, w.H - 0.8, p.z + (Math.random() - 0.5) * p.r), vel: () => [(Math.random() - 0.5) * 2, -1, (Math.random() - 0.5) * 2], type: null });
+    if (!pile) return;
+    this._hide(pile.id, amount);
+    const R = Math.max(1.5, w.sim.pileRadius({ ...pile, count: pile.count }) || pile.R);
+    const n = Math.min(160, 24 + Math.floor(Math.log10(amount + 1) * 30));
+    this._dropTask({
+      total: amount, n, dur: 2.4, pileId: pile.id,
+      origin: () => this.tmpV.set(pile.x + (Math.random() - 0.5) * R * 1.2, w.H - 0.8, pile.z + (Math.random() - 0.5) * R * 1.2),
+      vel: () => [(Math.random() - 0.5) * 2, -1, (Math.random() - 0.5) * 2],
+      type: boxers ? GARMENT_INDEX.boxers : null,
+    });
+    this.fx.dust.emit({ x: pile.x, y: w.H - 1, z: pile.z, count: 30, spread: [R, 0.4, R], vel: [0, -1, 0], velSpread: 0.8, life: 2.5, size: 0.5, sizeEnd: 1.6, alpha: 0.2, color: '#d9cbb0' });
     this.audio?.play('whoosh');
   }
 
-  /** Lavado mágico: prendas vuelan del montón al almacén en espiral. */
-  magicWash(amount) {
+  /** Regalo a la cinta: las prendas caen por la tolva gigante. */
+  conveyorDrop(amount, res) {
+    const w = this.world, cv = w.conveyor;
+    const top = cv.chuteWorld(new THREE.Vector3());
+    const n = Math.min(90, 14 + Math.floor(Math.log10(amount + 1) * 18));
+    this._dropTask({
+      total: 0, n, dur: 1.8, pileId: null,
+      origin: () => this.tmpV.set(top.x + (Math.random() - 0.5) * 3, top.y + 3 + Math.random() * 2, top.z + (Math.random() - 0.5) * 3),
+      vel: () => [(Math.random() - 0.5) * 0.6, -3, (Math.random() - 0.5) * 0.6],
+      type: null, life: 1.6,
+    });
+    if (res?.spill && res.spillPile) this.clothesRain(res.spill, res.spillPile);
+    this.fx.steam.emit({ x: top.x, y: top.y, z: top.z, count: 20, spread: [2, 0.3, 2], vel: [0, 1, 0], velSpread: 1, life: 1.2, size: 0.6, sizeEnd: 1.8, alpha: 0.25 });
+    this.audio?.play('conveyorDrop');
+  }
+
+  /** Lavado mágico: prendas salen volando de las montañas hacia las lavadoras. */
+  magicWash(parts) {
     const w = this.world;
-    const p = w.level.pile;
-    const racks = w.racks;
-    const n = Math.min(140, 15 + Math.floor(Math.log10(amount + 1) * 25));
-    for (let i = 0; i < n; i++) {
-      setTimeout(() => {
-        if (this.world !== w) return;
-        const target = racks[i % racks.length].center(new THREE.Vector3());
-        const a = Math.random() * PI * 2;
-        const r = Math.random() * w.mound.radius() * 0.7;
-        const x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r;
-        const b = w.physics.spawn({ type: Math.floor(Math.random() * 11), x, y: w.mound.heightAt(x, z) + 0.3, z, vx: 0, vy: 6, vz: 0, target, swirl: 9, homing: 1, life: 6, kind: 'dry', color: garmentColor(Math.floor(Math.random() * 11), 'dry', Math.random()) });
-        if (b) b.tag = 'magic';
-      }, i * 18);
+    const targets = w.washers.filter((m) => m.root.visible).map((m) => m.mouth(new THREE.Vector3()));
+    if (!targets.length || !parts?.length) return;
+    const total = parts.reduce((a, p) => a + p.n, 0);
+    const n = Math.min(150, 18 + Math.floor(Math.log10(total + 1) * 26));
+    let i = 0;
+    for (const part of parts) {
+      const k = Math.max(1, Math.round(n * part.n / total));
+      for (let j = 0; j < k && i < n; j++, i++) {
+        const delay = i * 16;
+        setTimeout(() => {
+          if (this.world !== w) return;
+          const s = w.piles.surfacePoint(part.pile, new THREE.Vector3());
+          const b = w.physics.spawn({ type: Math.floor(Math.random() * 11), x: s.x, y: s.y + 0.2, z: s.z, vx: 0, vy: 7, vz: 0, target: targets[(i + j) % targets.length], swirl: 7, homing: 1, life: 6, kind: 'dirty' });
+          if (b) b.tag = 'magic';
+        }, delay);
+      }
+      const top = w.piles.topPoint(part.pile, new THREE.Vector3());
+      this.fx.spark.emit({ x: top.x, y: top.y + 1, z: top.z, count: 80, spread: [part.pile.R * 0.4, 1, part.pile.R * 0.4], vel: [0, 4, 0], velSpread: 3, life: 1.8, size: 0.3, sizeEnd: 0.02, palette: ['#7cf7ff', '#ffffff', '#b46bff', '#ffd23f'], gravity: -0.5 });
     }
-    this.fx.spark.emit({ x: p.x, y: w.mound.peak() + 1, z: p.z, count: 140, spread: [p.r * 0.5, 1, p.r * 0.5], vel: [0, 4, 0], velSpread: 3, life: 1.8, size: 0.3, sizeEnd: 0.02, palette: ['#7cf7ff', '#ffffff', '#b46bff', '#ffd23f'], gravity: -0.5 });
     this.audio?.play('magic');
+  }
+
+  /**
+   * Explosión de espuma: alarma + aviso, la lavadora vibra, la puerta revienta,
+   * la espuma sale disparada y cubre el suelo. No toma la cámara.
+   */
+  foamSequence(res, user) {
+    const w = this.world;
+    const m = w.washers[res.washer.id];
+    if (res.pile) this._hide(res.pile.id, res.n);
+    this.foams = this.foams || [];
+    this.foams.push({ res, user, model: m, t: 0, burst: false, world: w });
+    this.audio?.play('foamAlarm');
+    this.ui?.foamWarning?.({ user, washer: res.washer.id + 1, amount: res.n });
+  }
+
+  /** La lavadora acaba de reventar (lo avisa el modelo). */
+  onFoamBurst(model, washer) {
+    const f = (this.foams || []).find((q) => q.res.washer.id === washer.id && !q.burst);
+    const w = this.world;
+    const mouth = model.mouth(new THREE.Vector3());
+    const fr = model.front;
+    this.fx.foam.emit({ x: mouth.x, y: mouth.y, z: mouth.z, count: 260, spread: [0.6, 0.6, 0.6], vel: [fr.x * 7, 3, fr.z * 7], velSpread: 4, life: 3.5, size: 0.35, sizeEnd: 0.9, alpha: 0.95, drag: 1.2, gravity: 2.5 });
+    this.fx.confetti.burst(mouth.x, mouth.y + 1, mouth.z, 160, 7);
+    this.audio?.play('foamBurst');
+    w.shake = Math.max(w.shake || 0, 0.6);
+    if (f) {
+      f.burst = true;
+      this.ui?.foamBurst?.({ user: f.user, amount: f.res.n });
+      // prendas empapadas salen disparadas hacia el montón de espuma
+      const p = f.res.pile;
+      if (p) {
+        const n = Math.min(120, 30 + Math.floor(Math.log10(f.res.n + 1) * 20));
+        const dx = p.x - mouth.x, dz = p.z - mouth.z, d = Math.hypot(dx, dz) || 1;
+        this._dropTask({
+          total: f.res.n, n, dur: 1.6, pileId: p.id,
+          origin: () => this.tmpV.set(mouth.x + (Math.random() - 0.5), mouth.y, mouth.z + (Math.random() - 0.5)),
+          vel: () => { const sp = d * (0.7 + Math.random() * 0.5); return [dx / d * sp * 0.75 + fr.x * 2, 4 + Math.random() * 3, dz / d * sp * 0.75 + fr.z * 2]; },
+          type: null, palette: true,
+        });
+      }
+    }
   }
 
   _dropTask(o) {
@@ -104,13 +183,29 @@ export class Director {
         const o = d.origin();
         const v = d.vel();
         const type = d.type ?? Math.floor(Math.random() * 11);
-        this.world.physics.spawn({ type, variant: Math.random() < 0.5 ? 0 : 1, x: o.x, y: o.y, z: o.z, vx: v[0], vy: v[1], vz: v[2], kind: 'dirty', flutter: 1, bounce: 0.4, color: d.palette ? garmentColor(type, 'dry', Math.random()) : undefined });
+        this.world.physics.spawn({ type, variant: Math.random() < 0.5 ? 0 : 1, x: o.x, y: o.y, z: o.z, vx: v[0], vy: v[1], vz: v[2], kind: d.palette ? 'wet' : 'dirty', flutter: 1, bounce: 0.4, life: d.life ?? 30 });
       }
       // el montón visual crece mientras cae la ropa
       const credit = Math.floor(d.total * ease(Math.min(1, d.t / (d.dur + 0.8))));
       const delta = credit - d.credited;
-      if (delta > 0) { d.credited = credit; this.world.visualPileOffset = Math.max(0, (this.world.visualPileOffset || 0) - delta); }
+      if (delta > 0) { d.credited = credit; this._reveal(d.pileId, delta); }
       if (d.t > d.dur + 0.8 && d.credited >= d.total) this.dropTasks.splice(i, 1);
+    }
+  }
+
+  _tickFoams(dt) {
+    if (!this.foams) return;
+    for (let i = this.foams.length - 1; i >= 0; i--) {
+      const f = this.foams[i];
+      f.t += dt;
+      if (f.world !== this.world || f.t > 40) { this.foams.splice(i, 1); continue; }
+      if (!f.burst && Math.random() < dt * 10) {
+        // vapor y burbujas escapando por las juntas durante el aviso
+        const p = f.model.worldPoint((Math.random() - 0.5) * 2, 2 + Math.random() * 0.6, 1.2);
+        this.fx.foam.emit({ x: p.x, y: p.y, z: p.z, count: 3, vel: [0, 0.6, 0], velSpread: 0.6, life: 1.4, size: 0.12, sizeEnd: 0.3, alpha: 0.9, drag: 2 });
+        this.fx.steam.emit({ x: p.x, y: p.y + 0.5, z: p.z, count: 1, vel: [0, 1.5, 0], velSpread: 0.5, life: 1.2, size: 0.4, sizeEnd: 1.4, alpha: 0.25 });
+      }
+      if (f.burst && f.t > 30) this.foams.splice(i, 1);
     }
   }
 
@@ -224,7 +319,7 @@ export class Director {
     const visual = Math.min(Math.floor(phys.maxBodies * 0.85), 120 + Math.floor(Math.log10(a.ev.amount + 1) * 90));
     const want = Math.floor(visual * Math.min(1, k * 1.25));
     const rear = tr.rearWorld(this.tmpV);
-    const pile = w.level.pile;
+    const pile = this._pile(a.ev.pileId) || { x: w.level.dockX, z: -w.D / 2 + 10 };
     const boxers = GARMENT_INDEX.boxers, under = GARMENT_INDEX.underwear;
     while (a.spawned < want) {
       a.spawned++;
@@ -244,13 +339,13 @@ export class Director {
     // el montón visual crece con la avalancha
     const credit = Math.floor(a.ev.amount * ease(Math.min(1, k * 1.1)));
     const delta = credit - a.credited;
-    if (delta > 0) { a.credited = credit; w.visualPileOffset = Math.max(0, (w.visualPileOffset || 0) - delta); }
+    if (delta > 0) { a.credited = credit; this._reveal(a.ev.pileId, delta); }
   }
 
   _creditRemaining() {
     const a = this.active;
     const delta = a.ev.amount - a.credited;
-    if (delta > 0) { a.credited = a.ev.amount; this.world.visualPileOffset = Math.max(0, (this.world.visualPileOffset || 0) - delta); }
+    if (delta > 0) { a.credited = a.ev.amount; this._reveal(a.ev.pileId, delta); }
   }
 
   _camera(phase, dt) {
@@ -259,7 +354,7 @@ export class Director {
     const p = this.camPos, l = this.camLook;
     const tp = tr.root.position;
     const rear = tr.rearWorld(this.tmpV);
-    const pile = w.level.pile;
+    const pile = this._pile(this.active.ev.pileId) || { x: dx, z: N + 10 };
     const side = dx > 0 ? -1 : 1;
     let tp2, tl2;
     switch (phase) {
@@ -307,14 +402,16 @@ export class Director {
 
   update(dt) {
     this._tickDrops(dt);
+    this._tickFoams(dt);
     if (!this.active && this.queue.length) {
       const ev = this.queue.shift();
       if (ev.type === 'truck') this._startTruck(ev);
     }
     if (this.active?.type === 'truck') this._tickTruck(dt);
-    // si no hay cinemáticas activas, el desfase visual se consume poco a poco
-    if (!this.active && !this.queue.length && !(this.dropTasks && this.dropTasks.length) && this.world.visualPileOffset > 0) {
-      this.world.visualPileOffset = Math.max(0, this.world.visualPileOffset - Math.max(500, this.world.visualPileOffset * dt));
+    // sin cinemáticas pendientes, cualquier desfase visual restante se consume poco a poco
+    const o = this.world.piles.offsets;
+    if (o.size && !this.active && !this.queue.length && !this.dropTasks?.length && !this.foams?.some((f) => !f.burst)) {
+      for (const [id, v] of o) { const k = Math.max(500, v * dt); if (v - k > 0) o.set(id, v - k); else o.delete(id); }
     }
   }
 }

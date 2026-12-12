@@ -1,0 +1,132 @@
+// Representación de TODAS las montañas y montones de ropa del nivel.
+//  - Montañas grandes → MoundPile (instancias en la superficie + núcleo, LOD).
+//  - Montoncitos de pasillo / ropa soltada → HeapField (un único BatchedMesh).
+// Se sincroniza cada fotograma con la simulación: crecen, encogen, aparecen y
+// desaparecen siguiendo el contador REAL de cada montón.
+import * as THREE from 'three';
+import { MoundPile, HeapField } from '../render/GarmentField.js';
+import { pileRadius } from '../sim/LaundrySim.js';
+
+const BOXERS_MIX = { boxers: 1 };
+const FOAM_PALETTE = ['#e9f3ff', '#cfe4ff', '#9fc8ff', '#ffffff', '#b8d8ff'];
+
+export class PileViews {
+  constructor({ group, sim, level, quality, castShadow }) {
+    this.group = group; this.sim = sim; this.level = level; this.q = quality;
+    this.castShadow = castShadow;
+    this.heaps = new HeapField(quality.heaps || 3000);
+    group.add(this.heaps.mesh);
+    this.views = new Map(); // pileId → { pile, type:'mound'|'heap', mound?, box }
+    this.offsets = new Map(); // pileId → prendas "en camino" (aún no visibles: camión descargando)
+    this.camPos = new THREE.Vector3();
+    // presupuesto de instancias para las montañas iniciales ∝ superficie
+    const big = sim.piles.filter((p) => this._isBig(p));
+    const area = big.reduce((a, p) => a + p.R * p.R, 0) || 1;
+    this.budget = quality.mound;
+    this.perArea = this.budget / area;
+  }
+
+  _isBig(p) { return p.base >= 5000 && p.R >= 2.2 && p.role !== 'scatter' && p.role !== 'drop'; }
+
+  _mix(p) { return p.kind === 'boxers' ? BOXERS_MIX : this.level.mix; }
+
+  _create(p) {
+    const box = new THREE.Box3();
+    if (this._isBig(p)) {
+      const inst = Math.round(Math.min(3200, Math.max(160, p.R * p.R * this.perArea)));
+      const mound = new MoundPile({
+        x: p.x, z: p.z, r: p.R, mix: this._mix(p), maxInstances: inst, castShadow: this.castShadow,
+        seed: p.seed % 10000, baseCount: p.base, heightScale: p.H / p.R, maxH: this.level.height - 0.4,
+        kind: p.kind === 'foam' ? 'wet' : 'dirty', palette: p.kind === 'foam' ? FOAM_PALETTE : null,
+      });
+      mound.setCount(p.count);
+      mound.f = mound.targetF * (this._fresh ? 0 : 1);
+      this.group.add(mound.group);
+      const v = { pile: p, type: 'mound', mound, box };
+      this.views.set(p.id, v);
+      return v;
+    }
+    const H = Math.max(0.35, Math.min(1.1, p.R * 0.55));
+    this.heaps.add({ id: p.id, x: p.x, z: p.z, R: p.R, H, base: p.base, mix: this._mix(p), kind: p.kind === 'foam' ? 'wet' : 'dirty', palette: p.kind === 'foam' ? FOAM_PALETTE : null, seed: p.seed % 10000, slots: Math.round(Math.min(40, 14 + p.R * 14)), scale: Math.min(1.15, 0.7 + p.R * 0.25) });
+    const v = { pile: p, type: 'heap', box };
+    this.views.set(p.id, v);
+    return v;
+  }
+
+  _dispose(v) {
+    if (v.type === 'mound') { this.group.remove(v.mound.group); v.mound.dispose(); }
+    else this.heaps.remove(v.pile.id);
+    this.views.delete(v.pile.id);
+  }
+
+  sync(dt, camPos, fresh = true) {
+    this._fresh = fresh;
+    const seen = new Set();
+    for (const p of this.sim.piles) {
+      seen.add(p.id);
+      let v = this.views.get(p.id);
+      if (!v) v = this._create(p);
+      const shown = Math.max(0, p.count - (this.offsets.get(p.id) || 0));
+      if (v.type === 'mound') {
+        v.mound.setCount(shown);
+        v.mound.update(dt, camPos);
+        const R = v.mound.radius(), Hm = v.mound.peak();
+        v.box.min.set(p.x - R, 0, p.z - R); v.box.max.set(p.x + R, Math.max(0.6, Hm), p.z + R);
+        v.mound.group.visible = v.mound.f > 0.001;
+      } else {
+        this.heaps.set(p.id, shown);
+        const R = pileRadius(p) + 0.2;
+        v.box.min.set(p.x - R, 0, p.z - R); v.box.max.set(p.x + R, 1.0, p.z + R);
+      }
+    }
+    for (const v of [...this.views.values()]) if (!seen.has(v.pile.id)) this._dispose(v);
+  }
+
+  /** Altura del terreno de ropa en (x, z) (para escalar montañas y para la física). */
+  heightAt(x, z) {
+    let h = 0;
+    for (const v of this.views.values()) {
+      const p = v.pile;
+      const dx = x - p.x, dz = z - p.z;
+      if (dx * dx + dz * dz > (p.R * 2.2) ** 2) continue;
+      const k = v.type === 'mound' ? v.mound.heightAt(x, z) : this.heaps.heightAt(this.heaps.heaps.get(p.id), x, z);
+      if (k > h) h = k;
+    }
+    return h;
+  }
+
+  /** Montaña (vista) más alta en (x, z), para normales de la física. */
+  moundAt(x, z) {
+    let best = null, bh = 0;
+    for (const v of this.views.values()) {
+      if (v.type !== 'mound') continue;
+      const k = v.mound.heightAt(x, z);
+      if (k > bh) { bh = k; best = v.mound; }
+    }
+    return best;
+  }
+
+  view(id) { return this.views.get(id); }
+
+  /** Punto de la superficie de un montón (para efectos). */
+  surfacePoint(p, out = new THREE.Vector3(), towards = null) {
+    const v = this.views.get(p.id);
+    const R = v?.type === 'mound' ? v.mound.radius() : pileRadius(p);
+    let a = Math.random() * Math.PI * 2;
+    if (towards) a = Math.atan2(towards.z - p.z, towards.x - p.x) + (Math.random() - 0.5) * 1.2;
+    const rr = R * (0.45 + Math.random() * 0.45);
+    const x = p.x + Math.cos(a) * rr, z = p.z + Math.sin(a) * rr;
+    return out.set(x, this.heightAt(x, z) + 0.15, z);
+  }
+
+  topPoint(p, out = new THREE.Vector3()) {
+    const v = this.views.get(p.id);
+    const h = v?.type === 'mound' ? v.mound.peak() : 0.8;
+    return out.set(p.x, h, p.z);
+  }
+
+  dispose() {
+    for (const v of [...this.views.values()]) this._dispose(v);
+    this.heaps.dispose();
+  }
+}

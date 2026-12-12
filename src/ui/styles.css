@@ -240,3 +240,47 @@ table.map input, table.map select { width: 100%; padding: 5px 6px; }
 #hud.cinematic #prompt, #hud.cinematic #carry { opacity: 0; pointer-events: none; transition: opacity .4s; }
 #hud.cinematic #counter { top: calc(9vh + 8px); transform: translateX(-50%) scale(.85); transition: top .4s, transform .4s; }
 #hud.cinematic #feed { bottom: calc(9vh + 12px); }
+
+/* ---------- clasificaciones de seguidores ---------- */
+.rank { padding: 10px 12px; border-top: 3px solid var(--tt); }
+.rank.sent { border-top-color: #ff5c8a; }
+.rank.helped { border-top-color: #25f4ee; }
+.rank h4 { margin: 0 0 6px; font-size: 11px; letter-spacing: 2px; color: var(--dim); text-transform: uppercase; }
+.rank .tg { border-radius: 8px; padding: 3px 4px; transition: background .4s; }
+.rank .tg .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 130px; }
+.rank .tg.lead { background: linear-gradient(90deg, rgba(255,210,63,.22), transparent); font-weight: 800; }
+.rank .tg.up { animation: rankup .7s ease-out 3; }
+.rank .tg.crown { box-shadow: 0 0 0 2px var(--acc), 0 0 18px rgba(255,210,63,.6); }
+@keyframes rankup { 0% { transform: translateX(-10px) scale(1.06); background: rgba(92,255,138,.45); } 100% { transform: none; } }
+
+/* ---------- avisos sin bloquear (espuma) y nuevo líder ---------- */
+#banner { position: absolute; left: 50%; top: 22%; transform: translateX(-50%); text-align: center; pointer-events: none; z-index: 6; }
+#banner .box { padding: 12px 28px; border-radius: 20px; animation: alertin .45s cubic-bezier(.2,1.6,.4,1); }
+#banner .foam.warn { background: linear-gradient(135deg, rgba(220,20,40,.92), rgba(255,140,0,.85)); box-shadow: 0 0 50px rgba(255,40,40,.7); animation: alertin .45s cubic-bezier(.2,1.6,.4,1), shakeX .15s 12 linear; }
+#banner .foam.burst { background: linear-gradient(135deg, rgba(120,190,255,.95), rgba(255,92,240,.9)); box-shadow: 0 0 70px rgba(180,220,255,.9); }
+#banner .t { font-size: clamp(22px, 3.4vw, 44px); font-weight: 900; letter-spacing: 1px; text-shadow: 0 3px 0 rgba(0,0,0,.35); }
+#banner .s { font-size: 16px; font-weight: 800; margin-top: 4px; }
+#banner .u, #leader .u { display: flex; gap: 10px; align-items: center; justify-content: center; font-size: 26px; font-weight: 900; margin-top: 6px; }
+#banner .u img, #banner .u .av, #leader .u img, #leader .u .av { width: 42px; height: 42px; border-radius: 50%; font-size: 20px; display: inline-flex; align-items: center; justify-content: center; background: linear-gradient(135deg, var(--tt), var(--tt2)); }
+@keyframes shakeX { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+#leader { position: absolute; left: 50%; top: 52%; transform: translate(-50%, -50%); text-align: center; pointer-events: none; z-index: 7; }
+#leader .box { padding: 18px 40px 20px; border-radius: 26px; background: radial-gradient(circle at 50% 0%, rgba(255,226,120,.98), rgba(214,150,20,.94)); color: #2a1a00; box-shadow: 0 0 90px rgba(255,210,63,.9); animation: alertin .6s cubic-bezier(.2,1.6,.4,1); }
+#leader .crown { font-size: 64px; line-height: 1; animation: bob 1s ease-in-out infinite; }
+#leader .t { font-size: clamp(26px, 4vw, 52px); font-weight: 900; }
+#leader .s { font-weight: 800; letter-spacing: 1px; }
+@keyframes bob { 50% { transform: translateY(-8px) rotate(-6deg); } }
+
+/* ---------- carga ---------- */
+#carry .c.full { color: #ff6b6b; animation: pulse 1s infinite; }
+#carry .cb { display: inline-block; width: 90px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.15); overflow: hidden; margin-left: 6px; }
+#carry .cb i { display: block; height: 100%; background: var(--acc); }
+
+/* ---------- panel de administración ---------- */
+.tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.evts { gap: 8px; }
+.evt { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,.05); border: 2px solid transparent; cursor: pointer; opacity: .55; transition: .2s; }
+.evt.on { opacity: 1; border-color: rgba(92,255,138,.6); background: rgba(92,255,138,.08); }
+.evt .i { font-size: 22px; }
+.evt .n { font-weight: 800; }
+.evt small { margin-left: auto; color: var(--dim); }
+.adm .card h3 { margin-top: 0; }

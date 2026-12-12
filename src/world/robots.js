@@ -201,7 +201,7 @@ export class RobotView {
     const n = r.holder.count > 0 ? Math.max(1, Math.min(6, Math.ceil(r.holder.count / r.holder.cap * 6))) : 0;
     this.carryMeshes.forEach((m, i) => {
       m.visible = i < n;
-      if (m.visible && m.userData.kind !== r.holder.kind) { m.userData.kind = r.holder.kind; garmentColor(i % 11, r.holder.kind, i * 0.17, m.material.color); }
+      if (m.visible && m.userData.kind !== 'dirty') { m.userData.kind = 'dirty'; garmentColor(i % 11, 'dirty', i * 0.17, m.material.color); }
     });
     this.blink -= dt;
     let mood = working ? 'work' : r.holder.count ? 'happy' : 'idle';

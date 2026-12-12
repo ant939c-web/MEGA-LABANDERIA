@@ -11,9 +11,10 @@ import { Interaction } from '../player/Interaction.js';
 import { World } from '../world/World.js';
 import { Director } from '../cinematics/Director.js';
 import { LaundrySim } from '../sim/LaundrySim.js';
-import { LEVELS, getLevel } from '../sim/levels.js';
-import { UPGRADE_INDEX } from '../sim/upgrades.js';
+import { LEVELS, getLevel, beltNearest } from '../sim/levels.js';
+import { UPGRADE_INDEX, TRANSPORT } from '../sim/upgrades.js';
 import { EventRouter } from '../live/EventRouter.js';
+import { Rankings } from '../live/Rankings.js';
 import { LiveClient } from '../live/LiveClient.js';
 import { Profile } from './Profile.js';
 import { UI } from '../ui/UI.js';
@@ -21,7 +22,7 @@ import BUNDLED_GIFTS from '../../public/config/gifts.json';
 
 const GIFT_KEY = 'megalavanderia3d:gifts:v1';
 const fmt = (n) => Math.floor(n).toLocaleString('es-ES');
-const BIG_ACTIONS = new Set(['truck_underwear', 'complete_tasks', 'activate_washers']);
+const BIG_ACTIONS = new Set(['truck_underwear', 'activate_washers', 'foam_explosion']);
 
 export class Game {
   constructor(root) {
@@ -35,6 +36,8 @@ export class Game {
     this.sessionGifts = 0;
     this.visualBudget = 0; // limita efectos por segundo en avalanchas de regalos
     this.pendingActions = [];
+    this.rankings = new Rankings(this.profile.data.rankings);
+    this.robotOwners = new Map(); // nombre del robot → usuario (para la clasificación de ayudantes)
 
     const view = document.createElement('div'); view.id = 'view'; root.appendChild(view);
     const uiRoot = document.createElement('div'); uiRoot.id = 'ui'; root.appendChild(uiRoot);
@@ -102,7 +105,7 @@ export class Game {
     try { sim = new LaundrySim(level, saved); }
     catch (e) { console.warn('Partida guardada dañada, se reinicia el nivel', e); sim = new LaundrySim(level, null); }
     this.sim = sim;
-    this.world = new World({ renderer: this.renderer, level, sim, quality: this.renderer.q, fx: this.fx });
+    this.world = new World({ renderer: this.renderer, level, sim, quality: this.renderer.q, fx: this.fx, rankings: this.rankings });
     this.world.onEvent = (t, d) => this._onWorldEvent(t, d);
     this.director.setWorld(this.world);
     if (!this.player) this.player = new Player(this.camera, this.input, this.world, sim, this.audio);
@@ -186,6 +189,7 @@ export class Game {
   resetProfile() {
     this.profile.reset();
     this.settings = this.profile.data.settings;
+    this.rankings.reset();
     this.director.settings = this.settings;
     this.ui.closeModal();
     this.world?.dispose(); this.world = null; this.unsub?.();
@@ -200,7 +204,8 @@ export class Game {
     const d = this.profile.levelData(this.level.index);
     d.state = this.sim.toJSON();
     d.objectives = this.sim.objectivesDone;
-    d.bestStored = Math.max(d.bestStored || 0, this.sim.stored);
+    d.bestWashed = Math.max(d.bestWashed || 0, this.sim.washed);
+    this.profile.data.rankings = this.rankings.toJSON();
     this.profile.save();
   }
 
@@ -313,6 +318,21 @@ export class Game {
     }
   }
 
+  /** Suma a una clasificación y lanza las animaciones de subida / nuevo líder. */
+  credit(board, user, amount) {
+    if (!user?.uniqueId || !(amount > 0)) return null;
+    const res = this.rankings.credit(board, user, amount);
+    if (!res) return null;
+    this.world?.ranking.notify(res);
+    this.ui.rankingChanged(res);
+    if (res.newLeader) {
+      this.audio.play('leader');
+      this._confetti(260);
+      this.ui.leaderCelebration(res);
+    } else if (res.climbed && res.after <= 3) this.audio.play('rankUp');
+    return res;
+  }
+
   applyAction(a) {
     const sim = this.sim, ui = this.ui, d = this.director;
     const name = a.user?.nickname || 'Alguien';
@@ -322,35 +342,69 @@ export class Game {
     let label = a.label;
     switch (a.type) {
       case 'wash': {
-        const n = sim.washInstant(a.amount);
-        if (fxOk && n > 0) d.magicWash(n);
-        label = n < a.amount && sim.pile === 0 ? `Lava ${fmt(n)} (¡no queda más ropa sucia!)` : `Lava ${fmt(n)} prendas`;
+        const r = sim.washInstant(a.amount, name);
+        if (fxOk && r.n > 0) d.magicWash(r.parts);
+        this.credit('helped', a.user, r.n);
+        label = r.n < a.amount && sim.pending === 0 ? `Lava ${fmt(r.n)} (¡no queda ropa sucia!)` : `Ayuda a lavar ${fmt(r.n)} prendas`;
         break;
       }
       case 'add_clothes': {
-        sim.addClothes(a.amount);
-        if (fxOk) d.clothesRain(a.amount, a.user); else this.world.visualPileOffset = this.world.visualPileOffset || 0;
-        label = `+${fmt(a.amount)} prendas sucias`;
+        // montañas nuevas por toda la lavandería (o crecen las existentes)
+        const newPile = sim.piles.filter((p) => p.count > 0 && p.role === 'gift').length < 18 && Math.random() < 0.6;
+        const r = sim.addClothes(a.amount, { newPile, owner: name });
+        if (fxOk || this.settings.cinematics !== 'off') d.clothesRain(r.n, r.pile);
+        this.credit('sent', a.user, r.n);
+        label = `¡Nueva montaña de ${fmt(r.n)} prendas!`;
+        break;
+      }
+      case 'conveyor_drop': {
+        const r = sim.addToBelt(a.amount, name);
+        if (fxOk) d.conveyorDrop(a.amount, r);
+        else if (r.spill && r.spillPile) d.clothesRain(r.spill, r.spillPile);
+        this.credit('sent', a.user, r.onBelt + r.spill);
+        label = r.spill ? `+${fmt(a.amount)} a la cinta (¡se desborda ${fmt(r.spill)}!)` : `+${fmt(a.amount)} prendas a la cinta`;
         break;
       }
       case 'truck_underwear': {
-        // el contador se actualiza al instante; el camión llega después
-        sim.addClothes(a.amount, { truck: true });
-        if (this.settings.cinematics === 'off' && !fxOk) { /* sólo contador */ } else d.enqueueTruck({ amount: a.amount, user: a.user, giftName: a.gift?.name });
+        // el contador se actualiza al instante; el camión llega después y descarga en la montaña del muelle
+        const r = sim.addClothes(a.amount, { truck: true, kind: 'boxers', owner: name });
+        d.enqueueTruck({ amount: r.n, user: a.user, giftName: a.gift?.name, pileId: r.pile?.id });
+        this.credit('sent', a.user, r.n);
         const p = this.profile.data;
         p.totals.trucks++; p.totals.truckClothes += a.amount;
         if (a.amount > p.records.biggestTruck) { p.records.biggestTruck = a.amount; p.records.biggestTruckBy = name; }
         label = `Camión de calzoncillos: +${fmt(a.amount)}`;
         break;
       }
-      case 'activate_washers': { const n = sim.activateWashers(); label = n ? `¡${n} lavadoras en marcha!` : 'Lavadoras turbo (ninguna libre)'; break; }
-      case 'boost_dryers': sim.boostDryers(a.multiplier || 2, a.seconds || 60); break;
-      case 'boost_washers': sim.boostWashers(a.multiplier || 2, a.seconds || 60); break;
-      case 'auto_fold': { const n = sim.autoFold(a.amount || 1000, a.seconds || 30); label = `Dobla ${fmt(n)} + doblado auto ${a.seconds || 30} s`; break; }
-      case 'spawn_robot': { const r = sim.spawnRobots(a.count || 1, a.seconds || 60, name); label = r.length ? `${r.length} robot${r.length > 1 ? 's' : ''} de ${name} (${a.seconds || 60} s)` : 'Robots al máximo'; break; }
-      case 'complete_tasks': { const n = sim.completeTasks(); label = `¡Tareas completadas! (${fmt(n)} prendas)`; break; }
+      case 'foam_explosion': {
+        const res = sim.foamExplosion(a.amount || 5000, name, null, Math.min(60, a.seconds || 30), 3.2);
+        if (!res) { label = 'Explosión de espuma (no hay lavadoras)'; break; }
+        d.foamSequence(res, a.user);
+        this.credit('sent', a.user, res.n);
+        label = `¡EXPLOSIÓN DE ESPUMA! +${fmt(res.n)} prendas empapadas`;
+        break;
+      }
+      case 'activate_washers': {
+        const n = sim.finishCycles();
+        this.credit('helped', a.user, n);
+        label = n ? `¡Termina al instante ${fmt(n)} prendas en lavado!` : 'Lavadoras turbo';
+        break;
+      }
+      case 'boost_washers': {
+        sim.boostWashers(a.multiplier || 2, a.seconds || 60);
+        let inUse = 0; for (const w of sim.washers) if (w.state !== 'idle') inUse += w.load;
+        this.credit('helped', a.user, Math.ceil(inUse / 2));
+        label = `Lavadoras x${a.multiplier || 2} durante ${Math.round(a.seconds || 60)} s`;
+        break;
+      }
+      case 'spawn_robot': {
+        const r = sim.spawnRobots(a.count || 1, a.seconds || 60, name);
+        if (r.length && a.user) this.robotOwners.set(name, a.user);
+        label = r.length ? `${r.length} robot${r.length > 1 ? 's' : ''} de ${name} (${Math.round(a.seconds || 60)} s)` : 'Robots al máximo';
+        break;
+      }
       case 'coins': sim.coins += a.amount; label = `+${fmt(a.amount)} monedas`; break;
-      case 'celebrate': break;
+      case 'celebrate': this._confetti(200); break;
       default: return;
     }
     a.label = label;
@@ -358,8 +412,8 @@ export class Game {
     if (a.eventType !== 'like' || fxOk) ui.feed({ type: a.eventType, user: a.user, gift: a.gift, count: a.giftCount, comment: '' }, a);
     const big = BIG_ACTIONS.has(a.type) || (a.amount || 0) >= 25000;
     if (fxOk) {
-      if (big && a.type !== 'truck_underwear') { ui.giftAlert(a); this.audio.play('bigGift'); this._confetti(220); }
-      else if (a.type !== 'truck_underwear') { this.audio.play('gift'); if (a.eventType === 'gift' && this.visualBudget < 4) ui.giftAlert(a); }
+      if (big && a.type !== 'truck_underwear' && a.type !== 'foam_explosion') { ui.giftAlert(a); this.audio.play('bigGift'); this._confetti(220); }
+      else if (a.type !== 'truck_underwear' && a.type !== 'foam_explosion') { this.audio.play('gift'); if (a.eventType === 'gift' && this.visualBudget < 4) ui.giftAlert(a); }
     }
   }
 
@@ -395,20 +449,35 @@ export class Game {
         const p = this.profile.data;
         if (this.level.index + 1 < LEVELS.length) p.unlocked = Math.max(p.unlocked, this.level.index + 1);
         audio.play('levelComplete');
-        this.fx.confetti.rain(this.level.pile.x, this.level.pile.z, 30, 30, this.world.H - 1, 800);
+        this.fx.confetti.rain(0, 0, this.world.W * 0.8, this.world.D * 0.8, this.world.H - 1, 900);
         this.save();
         if (this.mode === 'play') this._openMenu(() => ui.showLevelComplete(this.level, this.sim, true));
         break;
       }
-      case 'stored':
-        this.profile.data.totals.stored += d.n || 0;
+      case 'deposit': {
+        this.profile.data.totals.washed += d.n || 0;
+        if (d.from?.t === 'robot') {
+          const r = this.sim.robots.find((q) => q.id === d.from.i);
+          const u = r?.owner && this.robotOwners.get(r.owner);
+          if (u) this.credit('helped', u, d.n);
+        }
         break;
+      }
       case 'washInstant':
-        this.profile.data.totals.washed += d.n || 0; // 'stored' ya se emite aparte
+        this.profile.data.totals.washed += d.n || 0;
         break;
+      case 'pileCleared':
+        if (d.base >= 5000 && this._near(d, 40)) { ui.toast('🏔️ ¡Montaña despejada!', 'ok', 2500); audio.play('objective'); }
+        break;
+      case 'transportUpgraded': {
+        const T = TRANSPORT[d.tier];
+        ui.toast(`${T.icon} ¡Nuevo transporte: ${T.name}! (F para aparcarlo/cogerlo)`, 'ok', 5000);
+        if (this.mode === 'play') this._confetti(160);
+        break;
+      }
       case 'upgrade': audio.play('buy'); break;
-      case 'washerDone': case 'dryerDone': if (this._near(d, 18)) audio.play('ding'); break;
-      case 'washerStart': if (this._near(d, 14)) audio.play('washerStart'); break;
+      case 'washerDone': if (this._near(d, 22)) audio.play('ding'); break;
+      case 'washerStart': if (this._near(d, 18)) audio.play('washerStart'); break;
       default: break;
     }
   }
@@ -420,6 +489,7 @@ export class Game {
 
   _onWorldEvent(type, d) {
     if (type === 'robotSpawn') this.audio.play('robot');
+    if (type === 'foamBurst') { this.director.onFoamBurst(d.model, d.washer); this.shake = Math.max(this.shake || 0, this._near(d.washer, 30) ? 0.5 : 0.15); }
   }
 
   buy(id) {
@@ -474,7 +544,7 @@ export class Game {
       ui.prompt(this.director.camBlend > 0.5 ? {} : st, this.sim, this.player);
       this.hands.group.visible = this.director.camBlend < 0.3;
       this.hands.update(dt, this.camera, {
-        carrying: this.sim.hands.count > 0, pushing: this.player.cartIndex >= 0, work: this.interaction.working,
+        carrying: this.sim.hands.count > 0 && !this.sim.usingCarrier, pushing: this.sim.usingCarrier, work: null,
         speed: this.player.speedNow, running: this.player.running, look: { x: inp.dx, y: inp.dy },
       });
     } else if (this.mode === 'debug' && this.debugCam) {
@@ -486,13 +556,17 @@ export class Game {
       // cámara orbital en el menú principal
       this.titleOrbit += dt * 0.05;
       const L = this.level, R = Math.max(L.size[0], L.size[1]) * 0.36;
-      const cx = L.pile.x * 0.5, cz = L.pile.z * 0.4;
-      this.camera.position.set(cx + Math.sin(this.titleOrbit) * R, Math.min(this.world.H - 1.5, 7 + R * 0.12), cz + Math.cos(this.titleOrbit) * R);
-      this.camera.lookAt(L.pile.x, 1.5, L.pile.z);
+      this.camera.position.set(Math.sin(this.titleOrbit) * R, Math.min(this.world.H - 1.5, 7 + R * 0.12), Math.cos(this.titleOrbit) * R);
+      this.camera.lookAt(0, 2, 0);
       this.hands.group.visible = false;
     }
     this.director.update(dt);
     this.director.applyCamera(this.camera, dt);
+    if (this.shake > 0) {
+      this.shake = Math.max(0, this.shake - dt);
+      const k = this.shake * 0.12;
+      this.camera.position.x += (Math.random() - 0.5) * k; this.camera.position.y += (Math.random() - 0.5) * k;
+    }
     this.world.update(dt, this.camera, this.mode === 'play' ? this.player : null);
     this.fx.update(dt);
     ui.update(dt, this.sim, this);
@@ -512,12 +586,10 @@ export class Game {
         const k = w.t / w.cycle;
         loops.push({ key: 'w' + i, kind: k > 0.78 ? 'spin' : 'wash', x: w.x, z: w.z, intensity: k > 0.78 ? (k - 0.78) / 0.22 : 0, gain: 0.45, d2 });
       });
-      this.sim.dryers.forEach((d, i) => {
-        if (d.state !== 'running') return;
-        const d2 = (d.x - cp.x) ** 2 + (d.z - cp.z) ** 2;
-        if (d2 > 900) return;
-        loops.push({ key: 'd' + i, kind: 'dry', x: d.x, z: d.z, gain: 0.35, d2 });
-      });
+      // cinta transportadora: zumbido industrial en el tramo más cercano
+      const bn = beltNearest(this.sim.beltGeo, cp.x, cp.z);
+      const bd2 = (bn.x - cp.x) ** 2 + (bn.z - cp.z) ** 2;
+      if (bd2 < 1600) loops.push({ key: 'belt', kind: 'belt', x: bn.x, z: bn.z, gain: this.sim.belt.items.length ? 0.5 : 0.28, d2: 0 });
       loops.sort((a, b) => a.d2 - b.d2);
       this.audio.machineLoops(loops.slice(0, 6));
     }
@@ -527,7 +599,7 @@ export class Game {
     if (this.saveT > 10) {
       this.saveT = 0;
       this.save();
-      const ach = this.profile.checkAchievements(this.sim.stats, { robotsNow: this.sim.robots.length });
+      const ach = this.profile.checkAchievements(this.sim.stats, { robotsNow: this.sim.robots.length, transport: this.sim.carrier.tier });
       for (const a of ach) { ui.toast(`🏅 Logro: ${a.name}`, 'ok', 5000); this.audio.play('objective'); }
       if (this._qualityChanged) { this._qualityChanged = false; ui.toast('La calidad gráfica se aplicará al recargar la página (F5)', 'warn', 5000); }
     }

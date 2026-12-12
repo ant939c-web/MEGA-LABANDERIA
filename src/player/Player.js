@@ -1,5 +1,6 @@
 // Controlador en primera persona.
 import * as THREE from 'three';
+import { CARRIER_OFFSET, CARRIER_RADIUS } from '../world/Carrier.js';
 
 const PI = Math.PI;
 const RADIUS = 0.35;
@@ -13,7 +14,6 @@ export class Player {
     this.eye = 1.7; this.crouch = 0;
     this.onGround = true; this.vy = 0;
     this.bob = 0; this.bobAmt = 0; this.stepPhase = 0;
-    this.cartIndex = -1;
     this.sens = 0.0022; this.invertY = false;
     this.frozen = false;
     this.speedNow = 0;
@@ -28,8 +28,11 @@ export class Player {
     this.pos.set(level.spawn.x, 0, level.spawn.z);
     this.yaw = level.spawn.yaw; this.pitch = -0.05;
     this.vel.set(0, 0, 0); this.vy = 0;
-    this.cartIndex = -1;
   }
+
+  /** ¿Conduce el vehículo de carga? */
+  get ridingVehicle() { return this.sim.usingCarrier && this.sim.carrier.tier === 4; }
+  get pushing() { return this.sim.usingCarrier; }
 
   forward(out = new THREE.Vector3()) { return out.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)); }
 
@@ -74,14 +77,20 @@ export class Player {
     }
     const crouching = !this.frozen && (inp.down('KeyC') || inp.down('ControlLeft'));
     this.crouch += ((crouching ? 1 : 0) - this.crouch) * Math.min(1, dt * 10);
-    const pushing = this.cartIndex >= 0;
-    this.running = !crouching && inp.down('ShiftLeft') && mz < 0;
-    const speed = crouching ? 2.3 : this.running ? (pushing ? 6.5 : 8.2) : (pushing ? 3.9 : 4.6);
+    const sim = this.sim;
+    const pushing = sim.usingCarrier;
+    const tier = sim.carrier.tier;
+    const riding = pushing && tier === 4;
+    this.running = !crouching && !riding && inp.down('ShiftLeft') && mz < 0;
+    let speed = crouching ? 2.3 : this.running ? 8.2 : 4.6;
+    if (riding) speed = inp.down('ShiftLeft') ? 9.5 : 7.2;
+    // mejoras de velocidad, peso del transporte y espuma resbaladiza
+    speed *= (riding ? sim.mods.moveMul : sim.moveMul) * sim.foamSlow(this.pos.x, this.pos.z);
     const len = Math.hypot(mx, mz) || 1;
     const sx = Math.sin(this.yaw), cz = Math.cos(this.yaw);
     const wx = (mx * cz + mz * sx) / len * speed;
     const wz = (-mx * sx + mz * cz) / len * speed;
-    const accel = this.onGround ? 14 : 3;
+    const accel = this.onGround ? (riding ? 5 : 14) : 3;
     this.vel.x += (wx * (mx || mz ? 1 : 0) - this.vel.x) * Math.min(1, dt * accel);
     this.vel.z += (wz * (mx || mz ? 1 : 0) - this.vel.z) * Math.min(1, dt * accel);
     // salto
@@ -89,32 +98,35 @@ export class Player {
     const prev = this.pos.clone();
     this.pos.x += this.vel.x * dt;
     this.pos.z += this.vel.z * dt;
-    // colisiones
+    // colisiones (el transporte aparcado también es un obstáculo)
     const cols = this.world.solidColliders();
-    const extra = [];
-    this.world.carts.forEach((cm, i) => {
-      if (i === this.cartIndex) return;
-      const c = this.sim.carts[i];
-      extra.push({ minX: c.x - 0.6, maxX: c.x + 0.6, minZ: c.z - 0.6, maxZ: c.z + 0.6, maxY: 1.2 });
-    });
-    const all = extra.length ? cols.concat(extra) : cols;
+    let all = cols;
+    if (tier > 0 && !sim.carrier.attached) {
+      const b = this.world.carrier.box;
+      all = cols.concat([{ minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, maxY: Math.max(1.2, b.max.y) }]);
+    }
     this._collide(this.pos, RADIUS, all, this.pos.y);
-    // carrito empujado
+    // transporte empujado (o conducido): su caja también choca con el entorno
     if (pushing) {
-      const cart = this.sim.carts[this.cartIndex];
+      const c = sim.carrier;
       const f = this.forward();
-      const cp = new THREE.Vector3(this.pos.x + f.x * 1.45, 0, this.pos.z + f.z * 1.45);
+      const off = CARRIER_OFFSET[tier], rad = CARRIER_RADIUS[tier];
+      const cOff = riding ? 1.4 : off;
+      const cp = new THREE.Vector3(this.pos.x + f.x * cOff, 0, this.pos.z + f.z * cOff);
       const before = cp.clone();
-      this._collide(cp, 0.72, cols, 0);
+      this._collide(cp, rad, cols, 0);
       const corr = cp.sub(before);
       this.pos.x += corr.x; this.pos.z += corr.z;
       this._collide(this.pos, RADIUS, all, this.pos.y);
-      cart.x = this.pos.x + f.x * 1.45; cart.z = this.pos.z + f.z * 1.45;
-      cart.yaw = Math.atan2(f.x, f.z);
+      c.x = this.pos.x + f.x * off; c.z = this.pos.z + f.z * off;
+      c.yaw = Math.atan2(f.x, f.z);
     }
     // suelo (incluida la montaña de ropa: ¡se puede escalar!)
     const g = this.world.heightAt(this.pos.x, this.pos.z);
-    if (g - this.pos.y > 0.9 && this.onGround) { this.pos.x = prev.x; this.pos.z = prev.z; } // demasiado empinado
+    if ((g - this.pos.y > 0.9 && this.onGround) || (pushing && g > 0.7)) { // demasiado empinado (o con el transporte)
+      this.pos.x = prev.x; this.pos.z = prev.z;
+      if (pushing) { const f = this.forward(); const off = CARRIER_OFFSET[tier]; sim.carrier.x = this.pos.x + f.x * off; sim.carrier.z = this.pos.z + f.z * off; }
+    }
     const ground = this.world.heightAt(this.pos.x, this.pos.z);
     this.vy -= 15 * dt;
     this.pos.y += this.vy * dt;
@@ -131,7 +143,7 @@ export class Player {
     this.stepPhase += sp * dt * (this.running ? 1.25 : 1.6);
     if (Math.floor(prevPhase / PI) !== Math.floor(this.stepPhase / PI) && this.onGround && sp > 0.5) this.audio?.play('step', { gain: g > 0.1 ? 0.5 : 1 });
     this.landKick *= Math.exp(-dt * 8);
-    const eye = 1.7 - this.crouch * 0.75;
+    const eye = (riding ? 2.05 : 1.7) - this.crouch * 0.75;
     const bobY = Math.abs(Math.sin(this.stepPhase)) * 0.06 * this.bobAmt * (this.running ? 1.6 : 1);
     const bobX = Math.cos(this.stepPhase) * 0.035 * this.bobAmt;
     this.camera.position.set(this.pos.x + Math.cos(this.yaw) * bobX, this.pos.y + eye + bobY - this.landKick, this.pos.z - Math.sin(this.yaw) * bobX);
