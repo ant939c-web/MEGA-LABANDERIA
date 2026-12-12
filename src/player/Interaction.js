@@ -9,6 +9,7 @@ import { buildMixTable, pickFromMix } from '../sim/garments.js';
 import { CARRIER_OFFSET } from '../world/Carrier.js';
 
 const ray = new THREE.Raycaster();
+const FLOOR_R = 1.8; // radio de recogida de la ropa del suelo
 const _v = new THREE.Vector3();
 const _w = new THREE.Vector3();
 const _hit = new THREE.Vector3();
@@ -57,7 +58,22 @@ export class Interaction {
     if (bp) return bp;
     const bn = beltNearest(this.sim.beltGeo, px, pz);
     if (bn.d < this.sim.beltGeo.width / 2 + 1.6) return { type: 'belt', i: -1, box: null };
+    // ropa regada por el suelo: donde mira el jugador (o a sus pies)
+    const fp = this._floorPoint(this._floorV || (this._floorV = new THREE.Vector3()));
+    if (this.sim.floorNear(fp.x, fp.z, FLOOR_R) > 0) return { type: 'floor', point: fp, box: null };
     return null;
+  }
+
+  /** Punto del suelo al que apunta la cámara (dentro del alcance) o justo delante del jugador. */
+  _floorPoint(out) {
+    ray.setFromCamera({ x: 0, y: 0 }, this.camera);
+    const o = ray.ray.origin, d = ray.ray.direction;
+    if (d.y < -0.15) {
+      const t = (0.1 - o.y) / d.y;
+      if (t > 0 && t < this._reach() + 1.5) return out.set(o.x + d.x * t, 0, o.z + d.z * t);
+    }
+    const f = this.player.forward(_w);
+    return out.set(this.player.x + f.x * 1.1, 0, this.player.z + f.z * 1.1);
   }
 
   _carrierName() { return TRANSPORT[this.sim.carrier.tier].name.toLowerCase(); }
@@ -77,6 +93,13 @@ export class Interaction {
           label: `Recoger ${what} ${where} · ${fmt(p.count)} en el montón`, continuous: true,
           tick: (dt) => this._pickPile(p, dt),
         };
+      }
+      case 'floor': {
+        const fp = it.point;
+        const n = sim.floorNear(fp.x, fp.z, FLOOR_R);
+        if (n <= 0) return null;
+        if (L.space <= 0) return { info: `¡Carga llena (${fmt(L.count)})! Llévala a una lavadora` };
+        return { label: `Recoger ropa del suelo ${where} · ${fmt(n)} alrededor`, continuous: true, tick: (dt) => this._pickFloor(dt) };
       }
       case 'belt': {
         const n = sim.beltAvailableNear(this.player.x, this.player.z, 2.6);
@@ -134,6 +157,15 @@ export class Interaction {
     const got = this.sim.pickFromPile(p.id, this.slot, n);
     if (!got) return;
     this._pickedFx(got, () => this.world.piles.surfacePoint(p, _v, this.player.pos), p);
+  }
+
+  _pickFloor(dt) {
+    const n = this._amount(dt, 1.1);
+    if (n <= 0) return;
+    const fp = this._floorPoint(this._floorV || (this._floorV = new THREE.Vector3()));
+    const got = this.sim.pickFromFloor(fp.x, fp.z, FLOOR_R, this.slot, n);
+    if (!got) return;
+    this._pickedFx(got, () => _v.set(fp.x + (Math.random() - 0.5) * 1.6, 0.15, fp.z + (Math.random() - 0.5) * 1.6), null);
   }
 
   _pickBelt(dt) {

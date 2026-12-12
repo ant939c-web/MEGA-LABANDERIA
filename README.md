@@ -1,6 +1,6 @@
 # MEGA LAVANDERÍA 3D
 
-Juego 3D en primera persona para **TikTok LIVE**. Cada una de las 10 lavanderías empieza con **1.000.000 de prendas sucias** repartidas por todo el edificio: montañas en las esquinas que llegan al techo, montones junto a las paredes, en los pasillos y bajo las máquinas. Tu trabajo es recogerlas y llevarlas a las lavadoras gigantes. Los seguidores del directo deciden lo que pasa con sus regalos: ayudan a lavar o te llenan la lavandería de ropa, camiones de calzoncillos, cinta transportadora desbordada y explosiones de espuma.
+Juego 3D en primera persona para **TikTok LIVE**. Cada una de las 10 lavanderías empieza con **1.000.000 de prendas sucias** repartidas por todo el edificio: montañas en las esquinas que llegan al techo, montones junto a las paredes, en los pasillos y bajo las máquinas, y ropa regada por todo el piso (100.000 prendas en el suelo). Tu trabajo es recogerlas y llevarlas a las lavadoras gigantes. Los seguidores del directo deciden lo que pasa con sus regalos: ayudan a lavar o te llenan la lavandería de ropa, camiones de calzoncillos, cinta transportadora desbordada y explosiones de espuma.
 
 Estilo visual **3D animado realista**. Ver [`docs/DIRECCION_ARTISTICA.md`](docs/DIRECCION_ARTISTICA.md) y la **🎨 Escena de referencia** del menú principal.
 
@@ -45,6 +45,7 @@ En TikTok LIVE Studio u OBS, captura la ventana del navegador.
 ## Mecánica
 
 - **Recoger y transportar.** Las montañas encogen y se deslizan a medida que recoges. La capacidad depende del transporte: manos → carro → carro industrial → contenedor → vehículo de carga (se compra en la tienda).
+- **Ropa por el suelo.** El piso se lleva en celdas de 2×2 m con su número real de prendas. Se recoge apuntando al suelo y pulsando E. Cuando un seguidor añade ropa, el 60 % llueve **donde sea**: sobre todo donde aún se ve el piso, hasta taparlo por completo; el resto va a las montañas.
 - **Lavadoras gigantes.** Arrancan solas al llenarse o tras unos segundos de carga. Tienen pantalla digital, anillo LED de estado, agua con espuma y centrifugado con vibración. Los contadores se actualizan al momento.
 - **Cinta infinita.** Los regalos echan ropa por la tolva. Si la cinta se llena, la ropa se desborda en una nueva montaña.
 - **Explosión de espuma.** Primero suena la alarma, aparece un aviso y la máquina vibra. Después la puerta revienta y la espuma, con el nombre del seguidor, cubre una zona. Es temporal: ralentiza, pero nunca bloquea.
@@ -80,7 +81,7 @@ src/
 server/bridge.js   puente TikTok LIVE → WebSocket
 ```
 
-**Rendimiento:** nunca se dibuja una prenda como objeto suelto. Las montañas son un núcleo más miles de instancias (`BatchedMesh`, 1 *draw call*) con LOD por distancia. Las prendas en vuelo usan física selectiva con un número de cuerpos acotado. Hay tres calidades: baja, media y alta.
+**Rendimiento:** nunca se dibuja una prenda como objeto suelto. Las montañas son un núcleo más miles de instancias (`BatchedMesh`, 1 *draw call*) con LOD por distancia. La ropa del suelo es un único plano de tela con máscara de cobertura (bordes orgánicos) más prendas 3D sueltas sólo cerca de la cámara. Las prendas en vuelo usan física selectiva con un número de cuerpos acotado. Hay tres calidades: baja, media y alta.
 
 ## Pruebas
 

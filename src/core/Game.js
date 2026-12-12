@@ -374,11 +374,21 @@ export class Game {
       }
       case 'add_clothes': {
         // montañas nuevas por toda la lavandería (o crecen las existentes)
-        const newPile = sim.piles.filter((p) => p.count > 0 && p.role === 'gift').length < 18 && Math.random() < 0.6;
-        const r = sim.addClothes(a.amount, { newPile, owner: name });
-        if (fxOk || this.settings.cinematics !== 'off') d.clothesRain(r.n, r.pile);
-        this.credit('sent', a.user, r.n);
-        label = `¡Nueva montaña de ${fmt(r.n)} prendas!`;
+        // la ropa cae DONDE SEA: buena parte regada por el suelo (tapa el piso que
+        // se ve) y el resto sobre montañas (nuevas o existentes)
+        const show = fxOk || this.settings.cinematics !== 'off';
+        const floorN = Math.round(a.amount * 0.6);
+        const rf = sim.addClothes(floorN, { scatter: true, owner: name });
+        if (show && rf.drops) d.floorRain(rf.drops);
+        const rest = a.amount - (rf.drops ? rf.n : 0);
+        let rp = { n: 0 };
+        if (rest > 0) {
+          const newPile = sim.piles.filter((p) => p.count > 0 && p.role === 'gift').length < 18 && Math.random() < 0.5;
+          rp = sim.addClothes(rest, { newPile, owner: name });
+          if (show) d.clothesRain(rp.n, rp.pile);
+        }
+        this.credit('sent', a.user, (rf.drops ? rf.n : 0) + rp.n);
+        label = `¡Llueven ${fmt(a.amount)} prendas por toda la lavandería!`;
         break;
       }
       case 'conveyor_drop': {

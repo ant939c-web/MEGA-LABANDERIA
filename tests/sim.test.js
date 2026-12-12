@@ -249,3 +249,55 @@ test('layouts: lavadoras y cinta dentro del edificio, sin solapes, montones sin 
     assert.ok(Math.hypot(l.spawn.x, l.spawn.z) < Math.max(W, D), 'spawn');
   }
 });
+
+test('ropa por todo el suelo: 10% del millón regado, lluvia en cualquier sitio y recoger conserva el total', () => {
+  for (const lvl of LEVELS) {
+    const sim = new LaundrySim(lvl);
+    assert.equal(sim.floorTotal, 100_000, `${lvl.name}: suelo`);
+    const covered = sim.floor.counts.filter((c) => c > 0).length;
+    assert.ok(covered > sim.floor.mask.filter(Boolean).length * 0.5, `${lvl.name}: ropa repartida por el piso`);
+    for (let c = 0; c < sim.floor.counts.length; c++) if (!sim.floor.mask[c]) assert.equal(sim.floor.counts[c], 0);
+  }
+  const sim = new LaundrySim(LEVELS[0]);
+  const v0 = sim.floor.version;
+  const r = sim.addClothes(50_000, { scatter: true });
+  assert.equal(r.n, 50_000);
+  assert.ok(r.drops.length > 1);
+  assert.equal(r.drops.reduce((s, d) => s + d.n, 0), 50_000);
+  assert.equal(sim.floorTotal, 150_000);
+  assert.ok(sim.floor.version > v0);
+  // la lluvia prefiere el piso que aún se ve
+  for (const d of r.drops) assert.ok(sim.floor.mask[d.cell]);
+  assert.equal(sim.pileTotal, 1_050_000);
+  ok(sim, 'lluvia al suelo');
+  // recoger del suelo
+  const d = r.drops[0];
+  const near = sim.floorNear(d.x, d.z, 1.8);
+  assert.ok(near >= d.n);
+  const got = sim.pickFromFloor(d.x, d.z, 1.8, { t: 'hands' });
+  assert.equal(got, Math.min(sim.armCap, near));
+  assert.equal(sim.hands.count, got);
+  assert.equal(sim.pileTotal, 1_050_000 - got);
+  ok(sim, 'recoger del suelo');
+  // tapar el suelo entero: todo cabe y se reparte
+  const visibleFloor = () => {
+    const cc = { x: 0, z: 0 };
+    let free = 0, all = 0;
+    for (let c = 0; c < sim.floor.counts.length; c++) {
+      if (!sim.floor.mask[c]) continue;
+      sim.floorCellCenter(c, cc);
+      if (sim.piles.some((p) => p.count > 0 && Math.hypot(p.x - cc.x, p.z - cc.z) < pileRadius(p) * 0.8)) continue;
+      all++; if (sim.floor.counts[c] < 450) free++;
+    }
+    return free / all;
+  };
+  const before = visibleFloor();
+  for (let k = 0; k < 40; k++) sim.addClothes(25_000, { scatter: true });
+  const after = visibleFloor();
+  assert.ok(after < before * 0.5, `el piso visible debe ir tapándose: ${before.toFixed(2)} → ${after.toFixed(2)}`);
+  ok(sim, 'suelo tapado');
+  // guardar/cargar conserva el suelo
+  const s2 = new LaundrySim(LEVELS[0]);
+  s2.load(JSON.parse(JSON.stringify(sim.toJSON())));
+  assert.equal(s2.floorTotal, sim.floorTotal);
+});

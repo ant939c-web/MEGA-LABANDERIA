@@ -12,7 +12,10 @@
 
 export const START_CLOTHES = 1_000_000; // REGLA FUNDAMENTAL: cada nivel empieza con 1.000.000
 export const WASHER_SCALE = 1.6;          // lavadoras industriales gigantes
-export const PILE_DENSITY = 0.16;         // radio (m) = PILE_DENSITY · ∛prendas
+export const PILE_DENSITY = 0.16;
+export const FLOOR_CELL = 2;               // la "alfombra" de ropa del suelo se lleva en celdas de 2×2 m
+export const FLOOR_FULL = 450;             // prendas para tapar por completo una celda
+export const FLOOR_SHARE = 0.1;            // parte del millón inicial regada por todo el suelo         // radio (m) = PILE_DENSITY · ∛prendas
 
 const N = Math.PI;      // mira al norte (-z)
 const S = 0;            // mira al sur (+z)
@@ -267,7 +270,7 @@ export function blockedZones(l) {
   for (const w of l.washers) {
     zones.push(footprintAABB('washer', w.x, w.z, w.rot, 0.4));
     const a = washerAccess(w);
-    zones.push({ minX: a.x - 2.2, maxX: a.x + 2.2, minZ: a.z - 2.2, maxZ: a.z + 2.2, access: true });
+    zones.push({ minX: a.x - 2.2, maxX: a.x + 2.2, minZ: a.z - 2.2, maxZ: a.z + 2.2, access: true, floorOk: true });
   }
   const bg = beltGeometry(l.belt);
   for (const r of beltRects(bg, 1.2)) zones.push(r);
@@ -275,8 +278,8 @@ export function blockedZones(l) {
   zones.push({ minX: end.x - 1, maxX: end.x + 1, minZ: end.z - 1, maxZ: end.z + 1 });
   // carril del camión en el muelle
   zones.push({ minX: l.dockX - 7, maxX: l.dockX + 7, minZ: -Dd / 2 - 1, maxZ: -Dd / 2 + 5 });
-  zones.push({ minX: l.spawn.x - 4, maxX: l.spawn.x + 4, minZ: l.spawn.z - 4, maxZ: l.spawn.z + 4 });
-  zones.push({ minX: l.robotDock.x - 2, maxX: l.robotDock.x + 2, minZ: l.robotDock.z - 2, maxZ: l.robotDock.z + 2 });
+  zones.push({ minX: l.spawn.x - 4, maxX: l.spawn.x + 4, minZ: l.spawn.z - 4, maxZ: l.spawn.z + 4, floorOk: true });
+  zones.push({ minX: l.robotDock.x - 2, maxX: l.robotDock.x + 2, minZ: l.robotDock.z - 2, maxZ: l.robotDock.z + 2, floorOk: true });
   void Wd;
   return zones;
 }
@@ -355,8 +358,38 @@ export function generatePiles(l) {
     if (ok) for (const p of scatter) if (Math.hypot(p.x - x, p.z - z) < p.r + r + 2.5) { ok = false; break; }
     if (ok) scatter.push({ x: +x.toFixed(2), z: +z.toFixed(2), r, role: 'scatter' });
   }
-  // reparto exacto del millón: ~4% en los montoncitos y el resto ∝ volumen
-  const scatterTotal = Math.round(START_CLOTHES * 0.04);
+  // ropa regada por TODO el suelo (alfombra de prendas en celdas): manchas
+  // irregulares que dejan ver el piso en algunas zonas y lo tapan en otras
+  const C = FLOOR_CELL, nx = Math.floor(Wd / C), nz = Math.floor(Dd / C);
+  const x0 = -nx * C / 2, z0 = -nz * C / 2;
+  const mask = new Array(nx * nz).fill(0), counts = new Array(nx * nz).fill(0);
+  const blobs = [];
+  for (let k = 0; k < 6 + Math.round(scale * 5); k++) blobs.push({ x: (rand() - 0.5) * Wd, z: (rand() - 0.5) * Dd, r: (6 + rand() * 10) * scale, w: 0.6 + rand() * 1.2 });
+  const weight = new Array(nx * nz).fill(0);
+  let wSum = 0;
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    const cx = x0 + (i + 0.5) * C, cz = z0 + (j + 0.5) * C, c = j * nx + i;
+    if (Math.abs(cx) > Wd / 2 - 1 || Math.abs(cz) > Dd / 2 - 1) continue;
+    let ok = true;
+    for (const zn of zones) if (!zn.floorOk && rectHitsCircle(zn, cx, cz, 0.8)) { ok = false; break; }
+    if (!ok) continue;
+    mask[c] = 1;
+    let under = false;
+    for (const p of piles) if (Math.hypot(p.x - cx, p.z - cz) < p.r * 0.85) { under = true; break; }
+    if (under) continue;
+    let w = 0.18 + rand() * 0.25;
+    for (const b of blobs) { const d = Math.hypot(b.x - cx, b.z - cz) / b.r; if (d < 1.6) w += b.w * Math.exp(-d * d * 1.6); }
+    // más ropa pegada a montañas y paredes (se ha ido deslizando)
+    for (const p of piles) { const d = Math.hypot(p.x - cx, p.z - cz) - p.r; if (d < 4) w += 0.5 * (1 - d / 4); }
+    weight[c] = w; wSum += w;
+  }
+  const floorTotal = Math.round(START_CLOTHES * FLOOR_SHARE);
+  let fGiven = 0;
+  for (let c = 0; c < counts.length; c++) if (weight[c] > 0) { counts[c] = Math.floor(floorTotal * weight[c] / wSum); fGiven += counts[c]; }
+  for (let c = 0; fGiven < floorTotal; c = (c + 1) % counts.length) if (weight[c] > 0) { counts[c]++; fGiven++; }
+  l.floor = { C, nx, nz, x0, z0, mask, counts };
+  // reparto exacto del millón: ~3% en los montoncitos, 10% en el suelo y el resto ∝ volumen
+  const scatterTotal = Math.round(START_CLOTHES * 0.03);
   const out = [];
   const sw = scatter.map((p) => p.r ** 3);
   const swSum = sw.reduce((a, b) => a + b, 0) || 1;
@@ -364,7 +397,7 @@ export function generatePiles(l) {
   scatter.forEach((p, i) => { const n = Math.max(40, Math.round(scatterTotal * sw[i] / swSum)); given += n; out.push({ ...p, count: n }); });
   const bw = piles.map((p) => p.r * p.r * p.h);
   const bwSum = bw.reduce((a, b) => a + b, 0);
-  const rest = START_CLOTHES - given;
+  const rest = START_CLOTHES - given - floorTotal;
   let given2 = 0;
   piles.forEach((p, i) => { const n = i === piles.length - 1 ? rest - given2 : Math.round(rest * bw[i] / bwSum); given2 += n; out.push({ ...p, count: n }); });
   return out;

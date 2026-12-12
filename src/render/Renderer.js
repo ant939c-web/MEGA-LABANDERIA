@@ -43,9 +43,9 @@ export const GradeShader = {
 };
 
 export const QUALITY = {
-  low: { pixelRatio: 0.75, shadowMap: 1024, shadows: true, bloom: false, smaa: false, ao: false, shadowRadius: 2, mound: 4000, heaps: 2000, mini: 3500, physics: 400, loose: 700 },
-  medium: { pixelRatio: 1, shadowMap: 2048, shadows: true, bloom: true, smaa: false, ao: false, shadowRadius: 3, mound: 9000, heaps: 3000, mini: 5000, physics: 700, loose: 1300 },
-  high: { pixelRatio: 1.5, shadowMap: 4096, shadows: true, bloom: true, smaa: true, ao: true, shadowRadius: 4, mound: 15000, heaps: 4200, mini: 7000, physics: 900, loose: 1800 },
+  low: { pixelRatio: 0.75, shadowMap: 1024, shadows: true, bloom: false, smaa: false, ao: false, shadowRadius: 2, mound: 4000, heaps: 2000, mini: 3500, physics: 400, loose: 700, floor: 3000, floorR: 20 },
+  medium: { pixelRatio: 1, shadowMap: 2048, shadows: true, bloom: true, smaa: false, ao: false, shadowRadius: 3, mound: 9000, heaps: 3000, mini: 5000, physics: 700, loose: 1300, floor: 6000, floorR: 28 },
+  high: { pixelRatio: 1.5, shadowMap: 4096, shadows: true, bloom: true, smaa: true, ao: true, shadowRadius: 4, mound: 15000, heaps: 4200, mini: 7000, physics: 900, loose: 1800, floor: 9000, floorR: 34 },
 };
 
 export class Renderer {

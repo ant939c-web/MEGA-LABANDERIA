@@ -81,6 +81,25 @@ export class Director {
     this.audio?.play('whoosh');
   }
 
+  /** Lluvia de ropa repartida por el suelo: cae en muchos puntos a la vez. */
+  floorRain(drops) {
+    const w = this.world;
+    if (!drops || !drops.length) return;
+    const n = Math.min(220, 30 + drops.length * 5);
+    w.floorCover?.delayReveal(2.2);
+    this._dropTask({
+      total: 0, n, dur: 2.2, pileId: null,
+      origin: () => { const q = drops[Math.floor(Math.random() * drops.length)]; return this.tmpV.set(q.x + (Math.random() - 0.5) * 3, w.H - 0.6 - Math.random() * 1.5, q.z + (Math.random() - 0.5) * 3); },
+      vel: () => [(Math.random() - 0.5) * 1.5, -1.5, (Math.random() - 0.5) * 1.5],
+      type: null, life: 6,
+    });
+    for (let i = 0; i < Math.min(6, drops.length); i++) {
+      const q = drops[i];
+      this.fx.dust.emit({ x: q.x, y: w.H - 1, z: q.z, count: 8, spread: [2, 0.3, 2], vel: [0, -1, 0], velSpread: 0.6, life: 2, size: 0.4, sizeEnd: 1.2, alpha: 0.18, color: '#d9cbb0' });
+    }
+    this.audio?.play('whoosh');
+  }
+
   /** Regalo a la cinta: las prendas caen por la tolva gigante. */
   conveyorDrop(amount, res) {
     const w = this.world, cv = w.conveyor;
@@ -111,13 +130,14 @@ export class Director {
         const delay = i * 16;
         setTimeout(() => {
           if (this.world !== w) return;
-          const s = w.piles.surfacePoint(part.pile, new THREE.Vector3());
+          const s = part.pile ? w.piles.surfacePoint(part.pile, new THREE.Vector3()) : new THREE.Vector3(part.x + (Math.random() - 0.5) * 2, 0.1, part.z + (Math.random() - 0.5) * 2);
           const b = w.physics.spawn({ type: Math.floor(Math.random() * 11), x: s.x, y: s.y + 0.2, z: s.z, vx: 0, vy: 7, vz: 0, target: targets[(i + j) % targets.length], swirl: 7, homing: 1, life: 6, kind: 'dirty' });
           if (b) b.tag = 'magic';
         }, delay);
       }
-      const top = w.piles.topPoint(part.pile, new THREE.Vector3());
-      this.fx.spark.emit({ x: top.x, y: top.y + 1, z: top.z, count: 80, spread: [part.pile.R * 0.4, 1, part.pile.R * 0.4], vel: [0, 4, 0], velSpread: 3, life: 1.8, size: 0.3, sizeEnd: 0.02, palette: ['#7cf7ff', '#ffffff', '#b46bff', '#ffd23f'], gravity: -0.5 });
+      const top = part.pile ? w.piles.topPoint(part.pile, new THREE.Vector3()) : new THREE.Vector3(part.x, 0, part.z);
+      const sr = part.pile ? part.pile.R * 0.4 : 1;
+      this.fx.spark.emit({ x: top.x, y: top.y + 1, z: top.z, count: part.pile ? 80 : 20, spread: [sr, 1, sr], vel: [0, 4, 0], velSpread: 3, life: 1.8, size: 0.3, sizeEnd: 0.02, palette: ['#7cf7ff', '#ffffff', '#b46bff', '#ffd23f'], gravity: -0.5 });
     }
     this.audio?.play('magic');
   }

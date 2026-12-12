@@ -9,6 +9,7 @@ import { WasherModel, makeStyle } from './machines.js';
 import { NavGrid, RobotView } from './robots.js';
 import { footprintAABB } from '../sim/levels.js';
 import { PileViews } from './PileViews.js';
+import { FloorCover } from './FloorCover.js';
 import { ConveyorModel } from './Conveyor.js';
 import { CarrierView } from './Carrier.js';
 import { FoamField } from './Foam.js';
@@ -78,6 +79,9 @@ export class World {
     const castPiles = this.r.qualityName === 'high';
     this.piles = new PileViews({ group: this.group, sim: this.sim, level, quality: this.q, castShadow: castPiles });
     this.piles.sync(0, new THREE.Vector3(level.spawn.x, 1.7, level.spawn.z), false);
+    // ropa regada por todo el suelo (alfombra de prendas + prendas sueltas cerca)
+    this.floorCover = new FloorCover({ group: this.group, sim: this.sim, level, quality: this.q });
+    this.floorCover.update(0, new THREE.Vector3(level.spawn.x, 1.7, level.spawn.z));
     this.physics = new ClothPhysics({
       maxBodies: this.q.physics, maxLoose: this.q.loose,
       bounds: { minX: -W / 2 + 0.3, maxX: W / 2 - 0.3, minZ: -D / 2 + 0.3, maxZ: D / 2 - 0.3, maxY: H - 0.3, openNorth: (x) => this.doorOpen > 0.5 && Math.abs(x - level.dockX) < DOOR_W / 2 },
@@ -429,6 +433,7 @@ export class World {
     const sim = this.sim;
     const cam = camera.position;
     this.piles.sync(dt, cam, true);
+    this.floorCover.update(dt, cam);
     this.physics.update(dt);
     // máquinas
     const near = (m, d = 5.2) => {
@@ -492,7 +497,7 @@ export class World {
         for (const m of ms) { for (const k of ['map', 'normalMap', 'roughnessMap', 'emissiveMap']) if (m[k] && !m[k].userData?.shared) m[k].dispose?.(); }
       }
     });
-    this.piles.dispose(); this.physics.dispose(); this.minis.dispose(); this.conveyor.dispose(); this.carrier.dispose(); this.foam.dispose(); this.ranking.dispose();
+    this.piles.dispose(); this.floorCover.dispose(); this.physics.dispose(); this.minis.dispose(); this.conveyor.dispose(); this.carrier.dispose(); this.foam.dispose(); this.ranking.dispose();
     this.r.scene.fog = null;
   }
 }

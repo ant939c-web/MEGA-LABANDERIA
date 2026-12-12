@@ -7,7 +7,7 @@
 // robots) la recogen y la meten en las lavadoras, que arrancan solas. Cada
 // prenda depositada en una lavadora cuenta al instante como lavada.
 
-import { washerAccess, beltGeometry, beltPoint, beltNearest, blockedZones, pileRadiusFor } from './levels.js';
+import { washerAccess, beltGeometry, beltPoint, beltNearest, blockedZones, pileRadiusFor, FLOOR_FULL } from './levels.js';
 import { UPGRADE_INDEX, TRANSPORT, upgradeCost, computeMods } from './upgrades.js';
 
 export class Holder {
@@ -43,6 +43,9 @@ export class LaundrySim {
     this.nextId = 1;
     this.zones = blockedZones(level);
     this.piles = level.piles.map((p) => this._mkPile(p.x, p.z, p.count, { R: p.r, H: p.h, role: p.role, base: p.count }));
+    // alfombra de ropa del suelo (celdas de 2×2 m con un contador exacto cada una)
+    const f = level.floor || { C: 2, nx: 0, nz: 0, x0: 0, z0: 0, mask: [], counts: [] };
+    this.floor = { C: f.C, nx: f.nx, nz: f.nz, x0: f.x0, z0: f.z0, mask: f.mask, counts: f.counts.slice(), version: 0 };
     this.washers = level.washers.map((p, i) => ({
       id: i, x: p.x, z: p.z, rot: p.rot, access: washerAccess(p),
       active: i < level.startWashers, state: 'idle', load: 0, t: 0, cycle: 1, fillT: 0, foamUntil: 0, foamStart: 0, reservedBy: null, lastBy: null,
@@ -78,7 +81,114 @@ export class LaundrySim {
   get pending() { return this.introduced - this.washed; }
   get beltCount() { let n = 0; for (const it of this.belt.items) n += it.n; return n; }
   get beltCap() { return this.S.beltCap; }
-  get pileTotal() { let n = 0; for (const p of this.piles) n += p.count; return n; }
+  get pileTotal() { let n = this.floorTotal; for (const p of this.piles) n += p.count; return n; }
+  get floorTotal() { let n = 0; for (const c of this.floor.counts) n += c; return n; }
+
+  // ---------- Ropa por el suelo ----------
+  floorCell(x, z) {
+    const F = this.floor;
+    const i = Math.floor((x - F.x0) / F.C), j = Math.floor((z - F.z0) / F.C);
+    if (i < 0 || j < 0 || i >= F.nx || j >= F.nz) return -1;
+    return j * F.nx + i;
+  }
+  floorCellCenter(c, out = { x: 0, z: 0 }) {
+    const F = this.floor;
+    out.x = F.x0 + ((c % F.nx) + 0.5) * F.C; out.z = F.z0 + (Math.floor(c / F.nx) + 0.5) * F.C;
+    return out;
+  }
+  /** Prendas del suelo a menos de `radius` m de (x, z). */
+  floorNear(x, z, radius = 1.6) {
+    const F = this.floor, cc = { x: 0, z: 0 };
+    let n = 0;
+    const r = Math.ceil(radius / F.C) + 1;
+    const ci = Math.floor((x - F.x0) / F.C), cj = Math.floor((z - F.z0) / F.C);
+    for (let j = cj - r; j <= cj + r; j++) for (let i = ci - r; i <= ci + r; i++) {
+      if (i < 0 || j < 0 || i >= F.nx || j >= F.nz) continue;
+      const c = j * F.nx + i;
+      if (!F.counts[c]) continue;
+      this.floorCellCenter(c, cc);
+      if (Math.hypot(cc.x - x, cc.z - z) <= radius + F.C * 0.7) n += F.counts[c];
+    }
+    return n;
+  }
+  /** Quita hasta n prendas del suelo alrededor de (x, z), de la celda más cercana hacia fuera. */
+  _takeFloor(x, z, n, radius = 1.6) {
+    const F = this.floor, cc = { x: 0, z: 0 };
+    const r = Math.ceil(radius / F.C) + 1;
+    const ci = Math.floor((x - F.x0) / F.C), cj = Math.floor((z - F.z0) / F.C);
+    const cells = [];
+    for (let j = cj - r; j <= cj + r; j++) for (let i = ci - r; i <= ci + r; i++) {
+      if (i < 0 || j < 0 || i >= F.nx || j >= F.nz) continue;
+      const c = j * F.nx + i;
+      if (!F.counts[c]) continue;
+      this.floorCellCenter(c, cc);
+      const d = Math.hypot(cc.x - x, cc.z - z);
+      if (d <= radius + F.C * 0.7) cells.push([d, c]);
+    }
+    cells.sort((a, b) => a[0] - b[0]);
+    let left = n;
+    for (const [, c] of cells) { const k = Math.min(left, F.counts[c]); F.counts[c] -= k; left -= k; if (!left) break; }
+    if (left < n) F.version++;
+    return n - left;
+  }
+  /**
+   * Reparte n prendas por el suelo en cualquier sitio libre (no sólo en montañas):
+   * prefiere el piso que aún se ve, hasta taparlo. Devuelve las caídas [{x, z, n}].
+   */
+  floorScatter(n, rand = Math.random) {
+    const F = this.floor;
+    n = Math.max(0, Math.floor(n));
+    if (!n || !F.counts.length) return [];
+    const cand = [];
+    const cc = { x: 0, z: 0 };
+    const wOf = new Float32Array(F.counts.length);
+    for (let c = 0; c < F.counts.length; c++) {
+      if (!F.mask[c]) continue;
+      this.floorCellCenter(c, cc);
+      let under = false;
+      for (const p of this.piles) if (p.count > 0 && Math.hypot(p.x - cc.x, p.z - cc.z) < pileRadius(p) * 0.8) { under = true; break; }
+      if (under) continue;
+      // peso: mucho más donde se ve el suelo; las celdas ya tapadas siguen recibiendo algo (se apila)
+      const fill = F.counts[c] / FLOOR_FULL;
+      wOf[c] = fill < 1 ? 1.2 - fill : 0.12;
+      cand.push([c, wOf[c]]);
+    }
+    if (!cand.length) return [];
+    const drops = Math.max(1, Math.min(cand.length, 60, Math.ceil(n / 60)));
+    // zonas de caída: varios puntos al azar, cada uno reparte en su vecindario
+    let tot = 0; for (const q of cand) tot += q[1];
+    const out = [];
+    let left = n;
+    const nb = [];
+    for (let d = 0; d < drops; d++) {
+      let r = rand() * tot, pick = cand[0][0];
+      for (const q of cand) { r -= q[1]; if (r <= 0) { pick = q[0]; break; } }
+      const k = d === drops - 1 ? left : Math.floor(n / drops);
+      if (k <= 0) continue;
+      left -= k;
+      // la ropa se desparrama: celda central + vecinas (más a las que aún dejan ver el piso)
+      const pi = pick % F.nx, pj = Math.floor(pick / F.nx);
+      const spread = k > 600 ? 2 : 1;
+      nb.length = 0;
+      let nw = 0;
+      for (let j = pj - spread; j <= pj + spread; j++) for (let i = pi - spread; i <= pi + spread; i++) {
+        if (i < 0 || j < 0 || i >= F.nx || j >= F.nz) continue;
+        const c = j * F.nx + i;
+        if (!wOf[c]) continue;
+        const w = wOf[c] * (c === pick ? 2.5 : 1 / (1 + Math.hypot(i - pi, j - pj)));
+        nb.push(c, w); nw += w;
+      }
+      let given = 0;
+      for (let q = 0; q < nb.length; q += 2) {
+        const g = q === nb.length - 2 ? k - given : Math.floor(k * nb[q + 1] / nw);
+        F.counts[nb[q]] += g; given += g;
+      }
+      this.floorCellCenter(pick, cc);
+      out.push({ x: cc.x + (rand() - 0.5) * F.C, z: cc.z + (rand() - 0.5) * F.C, n: k, cell: pick });
+    }
+    F.version++;
+    return out;
+  }
   get usingCarrier() { return this.carrier.tier > 0 && this.carrier.attached; }
   /** Contenedor activo del jugador: el transporte si lo lleva, si no las manos. */
   get playerSlot() { return this.usingCarrier ? { t: 'carrier' } : { t: 'hands' }; }
@@ -160,6 +270,20 @@ export class LaundrySim {
     this.stats.picked += n;
     this.emit('pick', { pile: p, n, to });
     return n;
+  }
+
+  /** Recoge la ropa regada por el suelo alrededor de (x, z). */
+  pickFromFloor(x, z, radius, to, max = Infinity) {
+    const h = this._holderOf(to);
+    if (!h) return 0;
+    const want = Math.floor(Math.min(max, h.space));
+    if (want <= 0) return 0;
+    const got = this._takeFloor(x, z, want, radius);
+    if (!got) return 0;
+    h.count += got;
+    this.stats.picked += got;
+    this.emit('pick', { pile: null, floor: true, n: got, to });
+    return got;
   }
 
   /** Recoge de la cinta cerca de (x, z). */
@@ -313,6 +437,16 @@ export class LaundrySim {
   addClothes(n, opts = {}) {
     n = Math.max(0, Math.floor(n));
     if (!n) return { n: 0, pile: null };
+    if (opts.scatter) {
+      // cae en cualquier parte del suelo, no en una montaña concreta
+      const drops = this.floorScatter(n);
+      if (drops.length) {
+        this.introduced += n;
+        this.stats.added += n;
+        this.emit('clothesAdded', { n, pile: null, drops, ...opts });
+        return { n, pile: null, drops };
+      }
+    }
     let p = opts.pileId != null ? this.pile(opts.pileId) : null;
     if (!p && opts.truck) p = this.piles.find((q) => q.role === 'dock');
     if (!p && (opts.newPile || (opts.newPile !== false && Math.random() < 0.5)) && this.piles.length < MAX_PILES) {
@@ -398,6 +532,18 @@ export class LaundrySim {
       left -= k;
       const prev = parts.find((q) => q.pile === best);
       if (prev) prev.n += k; else parts.push({ pile: best, n: k });
+    }
+    // después, la ropa regada por el suelo
+    if (left > 0) {
+      const F = this.floor, cc = { x: 0, z: 0 };
+      for (let c = 0; c < F.counts.length && left > 0; c++) {
+        if (!F.counts[c]) continue;
+        const k = Math.min(left, F.counts[c]);
+        F.counts[c] -= k; left -= k;
+        this.floorCellCenter(c, cc);
+        if (parts.length < 40) parts.push({ pile: null, x: cc.x, z: cc.z, n: k });
+      }
+      F.version++;
     }
     // si no queda nada en los montones, también de la cinta
     if (left > 0) for (const it of this.belt.items) { const k = Math.min(left, it.n); it.n -= k; left -= k; if (!left) break; }
@@ -716,6 +862,7 @@ export class LaundrySim {
     return {
       v: 2, now: this.now, owned: this.owned, coins: this.coins, introduced: this.introduced, washed: this.washed, nextId: this.nextId,
       piles: this.piles.map((p) => ({ ...p })),
+      floor: this.floor.counts.slice(),
       washers: this.washers.map((w) => ({ state: w.state, load: w.load, t: w.t, cycle: w.cycle, fillT: w.fillT, foamUntil: w.foamUntil, foamStart: w.foamStart || 0 })),
       belt: this.belt.items.map((it) => ({ s: it.s, n: it.n, seed: it.seed })),
       hands: this.hands.count,
@@ -737,6 +884,9 @@ export class LaundrySim {
     this.introduced = s.introduced; this.washed = s.washed || 0;
     this.nextId = s.nextId || this.nextId;
     if (Array.isArray(s.piles)) this.piles = s.piles.filter((p) => p && Number.isFinite(p.x)).map((p) => ({ ...p, count: Math.max(0, Math.floor(p.count || 0)) }));
+    // partidas anteriores a la ropa del suelo: el suelo empieza vacío (el total se conserva)
+    this.floor.counts = Array.isArray(s.floor) && s.floor.length === this.floor.counts.length ? s.floor.map((c) => Math.max(0, Math.floor(c || 0))) : this.floor.counts.map(() => 0);
+    this.floor.version++;
     const sw = this.level.startWashers + this.mods.extraWashers;
     s.washers?.forEach((o, i) => { const w = this.washers[i]; if (!w) return; Object.assign(w, o); w.active = i < sw; });
     this.washers.forEach((w, i) => { w.active = i < sw; });
