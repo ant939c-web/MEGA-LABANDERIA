@@ -308,38 +308,62 @@ export class MoundPile {
     return out.set(-hx, 2 * e, -hz).normalize();
   }
 
+  /** Forma unitaria de la montaña (radio 1, altura 1) con lóbulos: G(u, v). */
+  _unitH(u, v) {
+    const L = this.lobe(Math.atan2(v, u));
+    const d2 = (u * u + v * v) / (L * L);
+    return d2 >= 1 ? 0 : Math.pow(1 - d2, 0.85);
+  }
+
+  /**
+   * Datos fijos de cada prenda de la superficie: la montaña sólo se escala al
+   * crecer/encoger, así que posición unitaria, altura unitaria, pendiente y giro
+   * propio se calculan UNA vez (antes: trigonometría por prenda y fotograma).
+   */
+  _prep(s) {
+    const L = this.lobe(Math.atan2(s.v, s.u));
+    const pu = s.u * L, pv = s.v * L, e = 0.02;
+    s.pu = pu; s.pv = pv;
+    s.g = this._unitH(pu, pv);
+    s.gu = (this._unitH(pu + e, pv) - this._unitH(pu - e, pv)) / (2 * e);
+    s.gv = (this._unitH(pu, pv + e) - this._unitH(pu, pv - e)) / (2 * e);
+    _e.set(s.tilt * 0.6, s.yaw, s.roll * 0.6);
+    s.q2 = new THREE.Quaternion().setFromEuler(_e);
+    s.prep = true;
+  }
+
   _apply(camPos) {
     const f = this.f;
     const R = this.radius(f), H = this.peak(f);
     this.core.visible = f > 0.08;
     this.core.scale.set(R * 0.97, Math.max(0.01, H * 0.94), R * 0.97);
     const visible = Math.min(this.samples.length, Math.ceil(this.count));
+    const slope = R > 0 ? H / R : 0, lift = Math.min(1, f) * 0.5, scF = f < 0.3 ? 0.9 : 1;
+    const cx = camPos ? camPos.x : this.x, cz = camPos ? camPos.z : this.z;
+    const mesh = this.batch.mesh;
     for (let k = 0; k < this.byOrder.length; k++) {
       const s = this.byOrder[k];
       if (k >= visible || f <= 0) {
         if (s.id >= 0) { this.batch.release(s.id); s.id = -1; s.lod = -1; }
         continue;
       }
-      const Ls = s.L ?? (s.L = this.lobe(Math.atan2(s.v, s.u)));
-      const wx = this.x + s.u * R * Ls, wz = this.z + s.v * R * Ls;
-      const h = this.heightAt(wx, wz, f);
-      const dist = camPos ? Math.hypot(wx - camPos.x, wz - camPos.z) : 0;
-      const lod = dist > 22 ? 1 : 0;
+      if (!s.prep) this._prep(s);
+      const lx = s.pu * R, lz = s.pv * R;
+      const ddx = this.x + lx - cx, ddz = this.z + lz - cz;
+      const lod = camPos && ddx * ddx + ddz * ddz > 484 ? 1 : 0;
       const geo = this.batch.geoId(s.type, s.variant, lod);
       if (s.id < 0) { s.id = this.batch.alloc(geo); s.lod = lod; if (s.id < 0) continue; this.batch.set(s.id, null, null, s.color); }
-      else if (s.lod !== lod) { this.batch.mesh.setGeometryIdAt(s.id, geo); s.lod = lod; }
-      this.normalAt(wx, wz, _n);
-      _q.setFromUnitVectors(_up, _n);
-      _e.set(s.tilt * 0.6, s.yaw, s.roll * 0.6);
-      _q2.setFromEuler(_e);
-      _q.multiply(_q2);
-      const sc = s.sc * (f < 0.3 ? 0.9 : 1);
+      else if (s.lod !== lod) { mesh.setGeometryIdAt(s.id, geo); s.lod = lod; }
+      _n.set(-s.gu * slope, 1, -s.gv * slope).normalize();
+      _q.setFromUnitVectors(_up, _n).multiply(s.q2);
+      const sc = s.sc * scF;
       _s.set(sc, sc, sc);
-      _p.set(s.u * R * Ls, h + 0.02 + s.lift * Math.min(1, f) * 0.5 - (s.rr > 0.98 ? 0.05 : 0), s.v * R * Ls);
+      _p.set(lx, H * s.g + 0.02 + s.lift * lift - (s.rr > 0.98 ? 0.05 : 0), lz);
       _m.compose(_p, _q, _s);
-      this.batch.mesh.setMatrixAt(s.id, _m);
+      mesh.setMatrixAt(s.id, _m);
     }
     this.appliedF = f;
+    this.applyAge = 0;
   }
 
   update(dt, camPos) {
@@ -348,7 +372,10 @@ export class MoundPile {
     this.f += (this.targetF - this.f) * k;
     if (Math.abs(this.f - this.targetF) < 1e-4) this.f = this.targetF;
     this.lodTimer -= dt;
-    const changed = Math.abs(this.f - this.appliedF) > 0.0015 || this.lodTimer <= 0;
+    this.applyAge = (this.applyAge || 0) + dt;
+    const df = Math.abs(this.f - this.appliedF);
+    // mientras crece sin parar (avalancha) se reaplica como mucho ~16 veces/s
+    const changed = (df > 0.0015 && (this.applyAge > 0.06 || df > 0.05 || this.f === this.targetF)) || this.lodTimer <= 0;
     if (changed) {
       this.lodTimer = 0.6;
       if (camPos) this.camPos.copy(camPos);

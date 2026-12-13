@@ -301,3 +301,21 @@ test('ropa por todo el suelo: 10% del millón regado, lluvia en cualquier sitio 
   s2.load(JSON.parse(JSON.stringify(sim.toJSON())));
   assert.equal(s2.floorTotal, sim.floorTotal);
 });
+
+test('avalancha: 20.000 regalos de ropa (suelo + montañas) no congelan la simulación y la contabilidad cuadra', () => {
+  const sim = new LaundrySim(LEVELS[9]);
+  const t0 = performance.now();
+  let added = 0;
+  for (let i = 0; i < 20_000; i++) {
+    const n = Math.round(10 ** (1 + (i % 47) / 10));
+    if (i % 3) sim.addClothes(n, { scatter: true });
+    else sim.addClothes(n, { newPile: i % 7 === 0 });
+    added += n;
+    if (i % 500 === 0) sim.tick(0.1);
+  }
+  const ms = performance.now() - t0;
+  assert.ok(ms < 8000, `demasiado lento: ${ms.toFixed(0)} ms`);
+  assert.equal(sim.introduced, 1_000_000 + added);
+  ok(sim, 'avalancha');
+  assert.ok(sim.piles.length <= 140);
+});

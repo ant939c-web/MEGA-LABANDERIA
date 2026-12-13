@@ -32,7 +32,7 @@ const LEVEL_GRADE = {
   espacial: { sat: 1.05, contrast: 1.04, split: 0.03 },
   castillo: { sat: 1.04, contrast: 1.04, split: 0.06 },
   neon: { sat: 1.1, contrast: 1.05, vignette: 0.3, split: 0.03 },
-  volcan: { sat: 1.08, contrast: 1.05, vignette: 0.3, split: 0.06 },
+  volcan: { sat: 1.0, contrast: 1.05, vignette: 0.28, split: 0.04 },
 };
 const LEVEL_RIM = { polar: '#a8d4ff', volcan: '#ff9a5a', neon: '#ff4fd8', espacial: '#7fd0ff', castillo: '#ffb070', tropical: '#a0e8ff', hospital: '#cfe8ff' };
 
