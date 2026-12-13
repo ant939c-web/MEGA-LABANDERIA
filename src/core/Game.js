@@ -116,7 +116,7 @@ export class Game {
     this.unsub = sim.on((t, d) => this._onSim(t, d));
     this.ui.setLevel(level);
     this.profile.data.lastLevel = level.index;
-    this.titleOrbit = 0;
+    this.titleOrbit = 0; this._titleY = null;
     this.applySettings();
   }
 
@@ -557,12 +557,23 @@ export class Game {
     const cam = this.camera;
     const dir = new THREE.Vector3(); cam.getWorldDirection(dir);
     const dist = p.ridingVehicle ? 6 : 3.4;
-    const L = this.level, hw = L.size[0] / 2 - 0.4, hd = L.size[1] / 2 - 0.4;
-    cam.position.addScaledVector(dir, -dist);
-    cam.position.y += 0.5;
-    cam.position.x = Math.max(-hw, Math.min(hw, cam.position.x));
-    cam.position.z = Math.max(-hd, Math.min(hd, cam.position.z));
-    cam.position.y = Math.max(0.6, Math.min(this.world.H - 0.4, cam.position.y));
+    const L = this.level, hw = L.size[0] / 2 - 0.4, hd = L.size[1] / 2 - 0.4, w = this.world;
+    // se recorre el brazo de la cámara desde la cabeza: se detiene antes de meterse
+    // en una montaña, salir del edificio o tocar el techo / una lámpara
+    const o = cam.position.clone(), q = new THREE.Vector3();
+    let ok = 0;
+    for (let i = 1; i <= 14; i++) {
+      const f = i / 14;
+      q.copy(o).addScaledVector(dir, -f * dist); q.y += 0.5 * f;
+      if (Math.abs(q.x) > hw || Math.abs(q.z) > hd) break;
+      if (q.y < w.heightAt(q.x, q.z) + 0.35) break;
+      if (q.y > Math.min(w.H - 0.4, (w.headAt ? w.headAt(q.x, q.z) : w.H) - 0.15)) break;
+      ok = f;
+    }
+    // se acerca al instante si algo estorba; se aleja con suavidad
+    this._tpK = ok < (this._tpK ?? 0) ? ok : Math.min(ok, (this._tpK ?? 0) + dt * 2.5);
+    cam.position.copy(o).addScaledVector(dir, -this._tpK * dist);
+    cam.position.y += 0.5 * this._tpK;
   }
 
   _typing() { const t = document.activeElement?.tagName; return t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT'; }
@@ -630,7 +641,29 @@ export class Game {
       // cámara orbital en el menú principal
       this.titleOrbit += dt * 0.05;
       const L = this.level, R = Math.max(L.size[0], L.size[1]) * 0.36;
-      this.camera.position.set(Math.sin(this.titleOrbit) * R, Math.min(this.world.H - 1.5, 7 + R * 0.12), Math.cos(this.titleOrbit) * R);
+      // la órbita se cierra si una montaña tapa el camino (nunca entra en ella)
+      const w = this.world;
+      let tx = 0, tz = 0, top = 0, want = 0, found = false;
+      for (let k = 1; k > 0.15 && !found; k -= 0.1) {
+        tx = Math.sin(this.titleOrbit) * R * k; tz = Math.cos(this.titleOrbit) * R * k;
+        top = Math.min(w.H - 1.5, w.headAt ? w.headAt(tx, tz, 1) - 0.4 : w.H);
+        want = Math.max(7 + R * 0.12, w.heightAt(tx, tz) + 2);
+        found = want <= top;
+      }
+      if (!found) { // todo cubierto de montañas: desde la zona de aparición (siempre despejada)
+        tx = L.spawn.x; tz = L.spawn.z;
+        top = Math.min(w.H - 1.5, w.headAt ? w.headAt(tx, tz, 1) - 0.4 : w.H);
+        want = Math.max(w.heightAt(tx, tz) + 1.6, Math.min(top, 7 + R * 0.12));
+      }
+      want = Math.min(top, want);
+      const tgt = new THREE.Vector3(tx, want, tz);
+      if (!this._titleY || this._titleY.distanceTo(tgt) > 6) this._titleY = tgt; // corte limpio
+      else {
+        // x/z siguen la órbita; la altura se suaviza pero nunca entra en la ropa ni en el techo
+        const y = this._titleY.y + (want - this._titleY.y) * Math.min(1, dt * 1.5);
+        this._titleY.set(tx, Math.min(top, Math.max(y, w.heightAt(tx, tz) + 0.6)), tz);
+      }
+      this.camera.position.copy(this._titleY);
       this.camera.lookAt(0, 2, 0);
       this.hands.group.visible = false;
     }

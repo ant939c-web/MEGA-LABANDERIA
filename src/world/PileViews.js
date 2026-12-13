@@ -46,7 +46,7 @@ export class PileViews {
   }
 
   /** Altura libre mínima sobre la base de un montón (con su crecimiento máximo). */
-  _ceilMin(p) { return this.ceilMinFn ? this.ceilMinFn(p.x, p.z, p.R * 1.75) : Infinity; }
+  _ceilMin(p) { return this.ceilMinFn ? this.ceilMinFn(p.x, p.z, p.R * 2) : Infinity; }
 
   /** Instala la altura libre (por punto y mínima en un círculo) y la aplica a las montañas ya creadas. */
   setCeilFn(atFn, minFn) {

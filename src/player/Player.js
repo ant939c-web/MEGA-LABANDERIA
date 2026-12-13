@@ -131,6 +131,10 @@ export class Player {
       this.pos.x = prev.x; this.pos.z = prev.z;
       if (pushing) { const f = this.forward(); const off = CARRIER_OFFSET[tier]; sim.carrier.x = this.pos.x + f.x * off; sim.carrier.z = this.pos.z + f.z * off; }
     }
+    // límites de seguridad
+    const W = this.world.W / 2 - 0.4, D = this.world.D / 2 - 0.4;
+    this.pos.x = Math.max(-W, Math.min(W, this.pos.x));
+    this.pos.z = Math.max(-D, Math.min(D, this.pos.z));
     const ground = this.world.heightAt(this.pos.x, this.pos.z);
     this.vy -= 15 * dt;
     this.pos.y += this.vy * dt;
@@ -156,9 +160,5 @@ export class Player {
     const bobX = Math.cos(this.stepPhase) * 0.035 * this.bobAmt;
     this.camera.position.set(this.pos.x + Math.cos(this.yaw) * bobX, Math.min(top - 0.1, this.pos.y + eye + bobY - this.landKick), this.pos.z - Math.sin(this.yaw) * bobX);
     this.camera.rotation.set(this.pitch, this.yaw, Math.cos(this.stepPhase) * 0.006 * this.bobAmt, 'YXZ');
-    // límites de seguridad
-    const W = this.world.W / 2 - 0.4, D = this.world.D / 2 - 0.4;
-    this.pos.x = Math.max(-W, Math.min(W, this.pos.x));
-    this.pos.z = Math.max(-D, Math.min(D, this.pos.z));
   }
 }

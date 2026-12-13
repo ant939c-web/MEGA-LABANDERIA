@@ -407,6 +407,15 @@ export class MoundPile {
       const lx = ux < bx0 ? bx0 : ux > bx1 ? bx1 : ux, lz = uz < bz0 ? bz0 : uz > bz1 ? bz1 : uz;
       // la parte de la montaña que "entraría" en el muro no se dibuja
       if (Math.abs(ux - lx) + Math.abs(uz - lz) > 0.25) { if (s.id >= 0) { this.batch.release(s.id); s.id = -1; s.lod = -1; } continue; }
+      // la altura sale de la posición SIN recortar: lo que queda contra el muro
+      // está por debajo de la superficie (dentro del núcleo), nunca flotando
+      let y = H * s.g + 0.02 + s.lift * lift - (s.rr > 0.98 ? 0.05 : 0);
+      if (lim && y > this.ceilMin) {
+        const c = this.ceilAt(this.x + lx, this.z + lz);
+        // muy recortada (rampa junto a una lavadora o pasillo): no se dibuja, se ve el núcleo
+        if (y - c > 0.5) { if (s.id >= 0) { this.batch.release(s.id); s.id = -1; s.lod = -1; } continue; }
+        if (c < y) y = c;
+      }
       const ddx = this.x + lx - cx, ddz = this.z + lz - cz;
       const lod = camPos && ddx * ddx + ddz * ddz > 484 ? 1 : 0;
       const geo = this.batch.geoId(s.type, s.variant, lod);
@@ -416,10 +425,6 @@ export class MoundPile {
       _q.setFromUnitVectors(_up, _n).multiply(s.q2);
       const sc = s.sc * scF;
       _s.set(sc, sc, sc);
-      // la altura sale de la posición SIN recortar: lo que queda contra el muro
-      // está por debajo de la superficie (dentro del núcleo), nunca flotando
-      let y = H * s.g + 0.02 + s.lift * lift - (s.rr > 0.98 ? 0.05 : 0);
-      if (lim && y > this.ceilMin) y = Math.min(y, this.ceilAt(this.x + lx, this.z + lz));
       _p.set(lx, y, lz);
       _m.compose(_p, _q, _s);
       mesh.setMatrixAt(s.id, _m);

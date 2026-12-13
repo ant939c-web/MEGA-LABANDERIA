@@ -114,7 +114,9 @@ export class World {
     for (const c of this.colliders) if (c.kind !== 'wall') this.nav.blockRect(c.minX, c.minZ, c.maxX, c.maxZ, 0.45);
     for (const w of this.sim.washers) this.nav.unblockCircle(w.access.x, w.access.z, 0.6);
     this.nav.unblockCircle(level.robotDock.x, level.robotDock.z, 0.8);
-    this.sim.nav = { path: (a, b) => this.nav.path(a, b) };
+    this._navKeep = [...this.sim.washers.map((w) => ({ x: w.access.x, z: w.access.z, r: 0.8 })), { x: level.robotDock.x, z: level.robotDock.z, r: 1.0 }];
+    this._navT = 0;
+    this.sim.nav = { path: (a, b) => { this._refreshNav(); return this.nav.path(a, b); } };
     // interactuables fijos
     this.washers.forEach((m, i) => this.interactables.push({ type: 'washer', i, box: m.box, model: m }));
     this.conveyor.boxes.forEach((box3, i) => this.interactables.push({ type: 'belt', i, box: box3 }));
@@ -449,7 +451,25 @@ export class World {
     };
     visit(this.group);
     // v = altura máxima de la ropa: deja HEADROOM libre para la cabeza del jugador
-    for (let k = 0; k < ob.length; k++) m.v[k] = Math.max(0.6, Math.min(H - 1.2, ob[k] - World.HEADROOM));
+    // la cabeza mira un radio (headAt), así que la ropa respeta también las celdas vecinas
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      let lo = H;
+      for (let b = Math.max(0, j - 1); b <= Math.min(nz - 1, j + 1); b++) for (let a = Math.max(0, i - 1); a <= Math.min(nx - 1, i + 1); a++) lo = Math.min(lo, ob[b * nx + a]);
+      m.v[j * nx + i] = Math.max(0.6, Math.min(H - 1.2, lo - World.HEADROOM));
+    }
+    // zonas de paso (lavadoras y su acceso, cinta, carril del camión, aparición,
+    // dock de robots): la ropa de las montañas baja en rampa y nunca las tapa
+    for (const zn of this.sim.zones || []) {
+      const reach = 12;
+      const i0 = Math.max(0, Math.floor((zn.minX - reach - m.x0) / C)), i1 = Math.min(nx - 1, Math.floor((zn.maxX + reach - m.x0) / C));
+      const j0 = Math.max(0, Math.floor((zn.minZ - reach - m.z0) / C)), j1 = Math.min(nz - 1, Math.floor((zn.maxZ + reach - m.z0) / C));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const x = m.x0 + (i + 0.5) * C, z = m.z0 + (j + 0.5) * C;
+        const dx = Math.max(zn.minX - x, 0, x - zn.maxX), dz = Math.max(zn.minZ - z, 0, z - zn.maxZ);
+        const cap = 0.12 + Math.max(0, Math.hypot(dx, dz) - 0.71) * 0.9;
+        const k = j * nx + i; if (cap < m.v[k]) m.v[k] = cap;
+      }
+    }
   }
 
   /** Altura libre mínima en un círculo (x, z, r): la cima de una montaña ahí no puede pasarla. */
@@ -486,6 +506,19 @@ export class World {
     let lo = this.H;
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const h = m.ob[j * m.nx + i]; if (h < lo) lo = h; }
     return lo;
+  }
+
+  /** Las montañas más altas que un robot se rodean (se recalcula como mucho cada 2 s). */
+  _refreshNav(force = false) {
+    if (!force && this.time - this._navT < 2 && this._navT > 0) return;
+    this._navT = this.time || 1e-3;
+    const regions = [];
+    for (const v of this.piles.views.values()) {
+      if (v.pile.count <= 0) continue;
+      if (v.type === 'mound') { if (v.mound.f > 0 && v.mound.peak() > 0.9) regions.push({ x: v.mound.x, z: v.mound.z, r: v.mound.radius() * 1.35 + 0.5 }); }
+      else regions.push({ x: v.pile.x, z: v.pile.z, r: this.sim.pileRadius(v.pile) * 1.6 + 0.5 });
+    }
+    this.nav.refreshDynamic((x, z) => this.piles.heightAt(x, z), 0.9, this._navKeep, regions);
   }
 
   // ------------------------------------------------------------- consultas

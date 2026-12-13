@@ -403,6 +403,15 @@ export class Director {
       }
       default: tp2 = [dx + side * 6, 4, N + 10]; tl2 = [rear.x, 2, rear.z];
     }
+    // dentro del edificio la cámara no se mete en montañas, paredes ni lámparas
+    if (tp2[2] > N + 0.5) {
+      const hw = w.W / 2 - 0.6, hd = w.D / 2 - 0.6;
+      tp2[0] = Math.max(-hw, Math.min(hw, tp2[0])); tp2[2] = Math.min(hd, tp2[2]);
+      let g = 0;
+      for (let a = 0; a < 6.28; a += 1.05) g = Math.max(g, w.heightAt(tp2[0] + Math.cos(a) * 0.8, tp2[2] + Math.sin(a) * 0.8));
+      const top = Math.min(w.H - 0.5, (w.headAt ? w.headAt(tp2[0], tp2[2], 0.8) : w.H) - 0.3);
+      tp2[1] = Math.min(top, Math.max(tp2[1], g + 1.2));
+    }
     const k = this._camCut !== phase ? 1 : Math.min(1, dt * 2.5);
     if (this._camCut !== phase && phase !== 'drive' && phase !== 'rev' && this._camCut) { /* corte suave */ }
     this._camCut = phase;

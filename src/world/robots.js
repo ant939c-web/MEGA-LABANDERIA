@@ -12,12 +12,35 @@ export class NavGrid {
     this.W = W; this.D = D; this.cell = cell;
     this.nx = Math.ceil(W / cell); this.nz = Math.ceil(D / cell);
     this.blocked = new Uint8Array(this.nx * this.nz);
+    this.dyn = new Uint8Array(this.nx * this.nz); // montañas demasiado altas (se recalcula)
     this.cache = new Map();
+  }
+  /**
+   * Marca como no transitable lo que supera `thr` de altura (montañas grandes).
+   * Sólo se miran las celdas dentro de `regions` ({x, z, r}): el resto es suelo.
+   */
+  refreshDynamic(heightAt, thr, keep = [], regions = null) {
+    const { nx, nz, dyn } = this;
+    dyn.fill(0);
+    const scan = (i0, i1, j0, j1) => {
+      for (let j = Math.max(0, j0); j <= Math.min(nz - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(nx - 1, i1); i++) {
+        const k = j * nx + i; if (dyn[k]) continue;
+        const p = this.toWorld(i, j);
+        if (heightAt(p.x, p.z) > thr) dyn[k] = 1;
+      }
+    };
+    if (regions) for (const g of regions) { const [a, b] = this.toCell(g.x - g.r, g.z - g.r), [c, d] = this.toCell(g.x + g.r, g.z + g.r); scan(a, c, b, d); }
+    else scan(0, nx - 1, 0, nz - 1);
+    for (const k of keep) {
+      const [ci, cj] = this.toCell(k.x, k.z); const rc = Math.ceil(k.r / this.cell);
+      for (let j = cj - rc; j <= cj + rc; j++) for (let i = ci - rc; i <= ci + rc; i++) if (this.inside(i, j)) dyn[j * nx + i] = 0;
+    }
+    this.cache.clear();
   }
   toCell(x, z) { return [Math.floor((x + this.W / 2) / this.cell), Math.floor((z + this.D / 2) / this.cell)]; }
   toWorld(i, j) { return { x: -this.W / 2 + (i + 0.5) * this.cell, z: -this.D / 2 + (j + 0.5) * this.cell }; }
   inside(i, j) { return i >= 0 && j >= 0 && i < this.nx && j < this.nz; }
-  isBlocked(i, j) { return !this.inside(i, j) || this.blocked[j * this.nx + i] === 1; }
+  isBlocked(i, j) { if (!this.inside(i, j)) return true; const k = j * this.nx + i; return this.blocked[k] === 1 || this.dyn[k] === 1; }
   blockRect(minX, minZ, maxX, maxZ, inflate = 0.55) {
     const [i0, j0] = this.toCell(minX - inflate, minZ - inflate);
     const [i1, j1] = this.toCell(maxX + inflate, maxZ + inflate);
@@ -46,9 +69,11 @@ export class NavGrid {
   path(from, to) {
     const key = `${Math.round(from.x * 2)},${Math.round(from.z * 2)}>${Math.round(to.x * 2)},${Math.round(to.z * 2)}`;
     if (this.cache.has(key)) return this.cache.get(key).map((p) => ({ ...p }));
-    if (this.lineFree(from, to)) return [{ x: to.x, z: to.z }];
+    const [ti, tj] = this.toCell(to.x, to.z);
+    const goalBlocked = this.isBlocked(ti, tj);
+    if (!goalBlocked && this.lineFree(from, to)) return [{ x: to.x, z: to.z }];
     const [si, sj] = this.nearestFree(...this.toCell(from.x, from.z));
-    const [gi, gj] = this.nearestFree(...this.toCell(to.x, to.z));
+    const [gi, gj] = this.nearestFree(ti, tj);
     const N = this.nx * this.nz;
     const g = new Float32Array(N).fill(Infinity); const came = new Int32Array(N).fill(-1); const closed = new Uint8Array(N);
     const start = sj * this.nx + si, goal = gj * this.nx + gi;
@@ -74,7 +99,8 @@ export class NavGrid {
     }
     let pts = [];
     if (found) { let c = goal; while (c !== -1 && c !== start) { pts.push(this.toWorld(c % this.nx, (c / this.nx) | 0)); c = came[c]; } pts.reverse(); }
-    pts.push({ x: to.x, z: to.z });
+    // si el destino quedó dentro de una montaña, el robot se para al pie
+    pts.push(goalBlocked ? this.toWorld(gi, gj) : { x: to.x, z: to.z });
     // suavizado por línea de visión
     const smooth = []; let cur = from;
     let k = 0;
@@ -176,7 +202,7 @@ export class RobotView {
     this.spawnT = Math.min(1, this.spawnT + dt * 2);
     const s = 0.2 + 0.8 * (1 - Math.pow(1 - this.spawnT, 3));
     this.root.scale.setScalar(s);
-    const y = heightAt ? heightAt(r.x, r.z) * 0.6 : 0;
+    const y = heightAt ? Math.min(1.2, heightAt(r.x, r.z)) * 0.85 : 0;
     this.root.position.set(r.x, y, r.z);
     // girar suavemente hacia la dirección de movimiento
     let dy = r.yaw - this.root.rotation.y;
