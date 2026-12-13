@@ -139,30 +139,48 @@ export class LaundrySim {
     const F = this.floor;
     n = Math.max(0, Math.floor(n));
     if (!n || !F.counts.length) return [];
-    const cand = [];
-    const cc = { x: 0, z: 0 };
-    const wOf = new Float32Array(F.counts.length);
-    for (let c = 0; c < F.counts.length; c++) {
-      if (!F.mask[c]) continue;
-      this.floorCellCenter(c, cc);
-      let under = false;
-      for (const p of this.piles) if (p.count > 0 && Math.hypot(p.x - cc.x, p.z - cc.z) < pileRadius(p) * 0.8) { under = true; break; }
-      if (under) continue;
-      // peso: mucho más donde se ve el suelo; las celdas ya tapadas siguen recibiendo algo (se apila)
-      const fill = F.counts[c] / FLOOR_FULL;
-      wOf[c] = fill < 1 ? 1.2 - fill : 0.12;
-      cand.push([c, wOf[c]]);
+    const N = F.counts.length;
+    // buffers reutilizados: esto se llama en avalanchas de cientos de regalos por segundo
+    if (!this._fs || this._fs.w.length !== N) this._fs = { w: new Float32Array(N), cum: new Float64Array(N), under: new Uint8Array(N) };
+    const { w: wOf, cum, under } = this._fs;
+    // celdas tapadas por montañas vivas: sólo se recorren las celdas cercanas a cada montón
+    under.fill(0);
+    for (const p of this.piles) {
+      if (!(p.count > 0)) continue;
+      const rr = pileRadius(p) * 0.8;
+      if (rr <= 0) continue;
+      const i0 = Math.max(0, Math.floor((p.x - rr - F.x0) / F.C)), i1 = Math.min(F.nx - 1, Math.floor((p.x + rr - F.x0) / F.C));
+      const j0 = Math.max(0, Math.floor((p.z - rr - F.z0) / F.C)), j1 = Math.min(F.nz - 1, Math.floor((p.z + rr - F.z0) / F.C));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const dx = F.x0 + (i + 0.5) * F.C - p.x, dz = F.z0 + (j + 0.5) * F.C - p.z;
+        if (dx * dx + dz * dz < rr * rr) under[j * F.nx + i] = 1;
+      }
     }
-    if (!cand.length) return [];
-    const drops = Math.max(1, Math.min(cand.length, 60, Math.ceil(n / 60)));
-    // zonas de caída: varios puntos al azar, cada uno reparte en su vecindario
-    let tot = 0; for (const q of cand) tot += q[1];
+    let tot = 0, cands = 0;
+    for (let c = 0; c < N; c++) {
+      let w = 0;
+      if (F.mask[c] && !under[c]) {
+        // peso: mucho más donde se ve el suelo; las celdas ya tapadas siguen recibiendo algo (se apila)
+        const fill = F.counts[c] / FLOOR_FULL;
+        w = fill < 1 ? 1.2 - fill : 0.12;
+        cands++;
+      }
+      wOf[c] = w; tot += w; cum[c] = tot;
+    }
+    if (!cands) return [];
+    const drops = Math.max(1, Math.min(cands, 60, Math.ceil(n / 60)));
+    const cc = { x: 0, z: 0 };
     const out = [];
     let left = n;
     const nb = [];
     for (let d = 0; d < drops; d++) {
-      let r = rand() * tot, pick = cand[0][0];
-      for (const q of cand) { r -= q[1]; if (r <= 0) { pick = q[0]; break; } }
+      // zona de caída al azar ∝ peso (búsqueda binaria en el acumulado)
+      const r = rand() * tot;
+      let lo = 0, hi = N - 1;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (cum[m] < r) lo = m + 1; else hi = m; }
+      let pick = lo;
+      while (pick < N - 1 && !wOf[pick]) pick++;
+      if (!wOf[pick]) { pick = lo; while (pick > 0 && !wOf[pick]) pick--; }
       const k = d === drops - 1 ? left : Math.floor(n / drops);
       if (k <= 0) continue;
       left -= k;
@@ -849,7 +867,7 @@ export class LaundrySim {
     for (const r of this.robots) carried += r.holder.count;
     const piles = this.pileTotal;
     const belt = this.beltCount;
-    return { piles, belt, carried, washed: this.washed, pending: this.pending, pileCount: this.piles.filter((p) => p.count > 0).length };
+    return { piles, floor: this.floorTotal, belt, carried, washed: this.washed, pending: this.pending, pileCount: this.piles.filter((p) => p.count > 0).length };
   }
 
   audit() {

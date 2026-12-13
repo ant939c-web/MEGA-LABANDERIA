@@ -3,6 +3,9 @@
 import * as THREE from 'three';
 import { TruckModel } from './Truck.js';
 import { GARMENT_INDEX } from '../sim/garments.js';
+
+const MAX_DROP_TASKS = 24;      // lluvias de ropa simultáneas como máximo
+const MAX_SPAWN_PER_FRAME = 45;  // prendas en vuelo nuevas por fotograma como máximo
 import { garmentColor } from '../render/GarmentField.js';
 
 const PI = Math.PI;
@@ -186,20 +189,31 @@ export class Director {
 
   _dropTask(o) {
     const w = this.world;
-    const task = { ...o, t: 0, spawned: 0, credited: 0, world: w };
-    (this.dropTasks || (this.dropTasks = [])).push(task);
+    const tasks = this.dropTasks || (this.dropTasks = []);
+    // avalancha de regalos: nunca más de MAX_DROP_TASKS lluvias a la vez (no se congela)
+    if (tasks.length >= MAX_DROP_TASKS) {
+      // se suma a una lluvia en curso sobre el mismo montón...
+      const same = o.pileId != null ? tasks.find((t) => t.pileId === o.pileId && t.world === w) : null;
+      if (same) { same.total += o.total; same.n = Math.min(same.n + 10, 200); same.dur = Math.max(same.dur, same.t + 1.2); return; }
+      // ...o la ropa aparece directamente (ya está contada en la simulación)
+      if (o.pileId != null && o.total > 0) this._reveal(o.pileId, o.total);
+      return;
+    }
+    tasks.push({ ...o, t: 0, spawned: 0, credited: 0, world: w });
   }
 
   _tickDrops(dt) {
     if (!this.dropTasks) return;
+    let budget = MAX_SPAWN_PER_FRAME; // prendas físicas nuevas por fotograma, entre todas las lluvias
     for (let i = this.dropTasks.length - 1; i >= 0; i--) {
       const d = this.dropTasks[i];
       if (d.world !== this.world) { this.dropTasks.splice(i, 1); continue; }
       d.t += dt;
       const k = Math.min(1, d.t / d.dur);
       const want = Math.floor(d.n * k);
+      if (want - d.spawned > budget) d.spawned = want - budget; // se salta las que no caben (sólo visual)
       while (d.spawned < want) {
-        d.spawned++;
+        d.spawned++; budget--;
         const o = d.origin();
         const v = d.vel();
         const type = d.type ?? Math.floor(Math.random() * 11);

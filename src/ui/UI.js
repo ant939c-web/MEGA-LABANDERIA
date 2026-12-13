@@ -110,7 +110,8 @@ export class UI {
     let running = 0, filling = 0, active = 0;
     for (const w of sim.washers) { if (!w.active) continue; active++; if (w.state === 'running') running++; else if (w.state === 'filling') filling++; }
     const rows = [
-      ['#a0784a', `Montones (${b.pileCount})`, fmt(b.piles)],
+      ['#a0784a', `Montones (${b.pileCount})`, fmt(b.piles - b.floor)],
+      ['#7d6a55', 'Regada por el suelo', fmt(b.floor)],
       ['#ffb347', 'En la cinta', fmt(b.belt) + (sim.beltCount / sim.beltCap > 0.9 ? ' ⚠' : '')],
       ['#ffd23f', 'Transportando', fmt(b.carried)],
       ['#4fc3ff', 'Lavadoras', `${running} lavando · ${filling} cargando · ${active - running - filling} libres`],

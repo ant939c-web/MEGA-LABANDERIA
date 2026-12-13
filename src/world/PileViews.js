@@ -80,15 +80,44 @@ export class PileViews {
       }
     }
     for (const v of [...this.views.values()]) if (!seen.has(v.pile.id)) this._dispose(v);
+    this._buildGrid();
+  }
+
+  /**
+   * Rejilla espacial (celdas de 4 m) con los montones que tocan cada celda:
+   * heightAt() la consulta miles de veces por fotograma (física, robots,
+   * espuma) y así no recorre los 140 montones cada vez.
+   */
+  _buildGrid() {
+    const [W, D] = this.level.size;
+    const C = 4, nx = Math.ceil((W + 8) / C), nz = Math.ceil((D + 8) / C);
+    const x0 = -(W + 8) / 2, z0 = -(D + 8) / 2;
+    if (!this.grid || this.grid.cells.length !== nx * nz) this.grid = { C, nx, nz, x0, z0, cells: Array.from({ length: nx * nz }, () => []) };
+    const g = this.grid;
+    for (const c of g.cells) c.length = 0;
+    for (const v of this.views.values()) {
+      const p = v.pile;
+      let R;
+      if (v.type === 'mound') { if (v.mound.f <= 0) continue; R = v.mound.radius() * 1.35; }
+      else { const h = this.heaps.heaps.get(p.id); if (!h || h.f <= 0) continue; R = h.R * (0.35 + 0.65 * Math.min(1, h.f)) * (h.f > 1 ? Math.pow(h.f, 0.5) : 1) + 0.1; }
+      const i0 = Math.max(0, Math.floor((p.x - R - x0) / C)), i1 = Math.min(nx - 1, Math.floor((p.x + R - x0) / C));
+      const j0 = Math.max(0, Math.floor((p.z - R - z0) / C)), j1 = Math.min(nz - 1, Math.floor((p.z + R - z0) / C));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) g.cells[j * nx + i].push(v);
+    }
   }
 
   /** Altura del terreno de ropa en (x, z) (para escalar montañas y para la física). */
   heightAt(x, z) {
     let h = 0;
-    for (const v of this.views.values()) {
+    const g = this.grid;
+    let list = this.views.values();
+    if (g) {
+      const i = Math.floor((x - g.x0) / g.C), j = Math.floor((z - g.z0) / g.C);
+      if (i < 0 || j < 0 || i >= g.nx || j >= g.nz) return 0;
+      list = g.cells[j * g.nx + i];
+    }
+    for (const v of list) {
       const p = v.pile;
-      const dx = x - p.x, dz = z - p.z;
-      if (dx * dx + dz * dz > (p.R * 2.2) ** 2) continue;
       const k = v.type === 'mound' ? v.mound.heightAt(x, z) : this.heaps.heightAt(this.heaps.heaps.get(p.id), x, z);
       if (k > h) h = k;
     }
@@ -98,7 +127,14 @@ export class PileViews {
   /** Montaña (vista) más alta en (x, z), para normales de la física. */
   moundAt(x, z) {
     let best = null, bh = 0;
-    for (const v of this.views.values()) {
+    const g = this.grid;
+    let list = this.views.values();
+    if (g) {
+      const i = Math.floor((x - g.x0) / g.C), j = Math.floor((z - g.z0) / g.C);
+      if (i < 0 || j < 0 || i >= g.nx || j >= g.nz) return null;
+      list = g.cells[j * g.nx + i];
+    }
+    for (const v of list) {
       if (v.type !== 'mound') continue;
       const k = v.mound.heightAt(x, z);
       if (k > bh) { bh = k; best = v.mound; }

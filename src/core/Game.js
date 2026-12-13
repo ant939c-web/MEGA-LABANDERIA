@@ -376,7 +376,7 @@ export class Game {
         // montañas nuevas por toda la lavandería (o crecen las existentes)
         // la ropa cae DONDE SEA: buena parte regada por el suelo (tapa el piso que
         // se ve) y el resto sobre montañas (nuevas o existentes)
-        const show = fxOk || this.settings.cinematics !== 'off';
+        const show = fxOk || (this.visualBudget < 40 && this.settings.cinematics !== 'off');
         const floorN = Math.round(a.amount * 0.6);
         const rf = sim.addClothes(floorN, { scatter: true, owner: name });
         if (show && rf.drops) d.floorRain(rf.drops);

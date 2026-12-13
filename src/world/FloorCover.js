@@ -35,6 +35,7 @@ export class FloorCover {
     this.shown = Float32Array.from(F.counts);
     this.version = F.version;
     this.delay = 0;
+    this.sinceDelay = 99;
     this.dirty = true;
     this.texTimer = 0;
     this.lodTimer = 0;
@@ -99,7 +100,10 @@ export class FloorCover {
   }
 
   /** Retrasa la aparición de ropa nueva en el suelo (mientras cae del techo). */
-  delayReveal(sec) { this.delay = Math.max(this.delay, sec); }
+  delayReveal(sec) {
+    // en avalanchas no se retrasa sin fin: como mucho una espera cada pocos segundos
+    if (this.delay <= 0 && this.sinceDelay > 1.5) { this.delay = sec; this.sinceDelay = 0; }
+  }
 
   // --------------------------------------------------------------- máscara
   _rebuildMask() {
@@ -211,6 +215,7 @@ export class FloorCover {
     if (!this.enabled) return;
     const F = this.F;
     this.delay = Math.max(0, this.delay - dt);
+    this.sinceDelay += dt;
     if (F.version !== this.version) { this.version = F.version; this.dirty = true; }
     if (this.dirty) {
       // bajar es instantáneo (recoger); subir se anima (la ropa va cayendo)
