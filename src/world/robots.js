@@ -22,15 +22,22 @@ export class NavGrid {
   refreshDynamic(heightAt, thr, keep = [], regions = null) {
     const { nx, nz, dyn } = this;
     dyn.fill(0);
-    const scan = (i0, i1, j0, j1, fn) => {
+    const scan = (i0, i1, j0, j1, fn, g = null) => {
+      const rin2 = g && g.rin > 0 ? g.rin * g.rin : -1, rout2 = g ? g.r * g.r : Infinity;
       for (let j = Math.max(0, j0); j <= Math.min(nz - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(nx - 1, i1); i++) {
         const k = j * nx + i; if (dyn[k]) continue;
         const p = this.toWorld(i, j);
+        if (g) {
+          const d2 = (p.x - g.x) * (p.x - g.x) + (p.z - g.z) * (p.z - g.z);
+          if (d2 > rout2) continue;                 // fuera de la montaña
+          if (d2 < rin2) { dyn[k] = 1; continue; }  // seguro que es alta: sin calcular
+        }
         if (fn(p.x, p.z) > thr) dyn[k] = 1;
       }
     };
-    // cada región puede traer su propia función de altura (la de su montaña): mucho más barato
-    if (regions) for (const g of regions) { const [a, b] = this.toCell(g.x - g.r, g.z - g.r), [c, d] = this.toCell(g.x + g.r, g.z + g.r); scan(a, c, b, d, g.h || heightAt); }
+    // cada región puede traer su propia función de altura (la de su montaña) y un radio
+    // interior que seguro supera el umbral: sólo se calcula el anillo del borde
+    if (regions) for (const g of regions) { const [a, b] = this.toCell(g.x - g.r, g.z - g.r), [c, d] = this.toCell(g.x + g.r, g.z + g.r); scan(a, c, b, d, g.h || heightAt, g); }
     else scan(0, nx - 1, 0, nz - 1, heightAt);
     for (const k of keep) {
       const [ci, cj] = this.toCell(k.x, k.z); const rc = Math.ceil(k.r / this.cell);

@@ -521,7 +521,13 @@ export class World {
     const regions = [];
     for (const v of this.piles.views.values()) {
       if (v.pile.count <= 0) continue;
-      if (v.type === 'mound') { if (v.mound.f > 0 && v.mound.peak() > 0.9) { const mo = v.mound; regions.push({ x: mo.x, z: mo.z, r: mo.radius() * 1.2 + 0.5, h: (x, z) => mo.heightAt(x, z) }); } }
+      if (v.type === 'mound') { if (v.mound.f > 0 && v.mound.peak() > 0.9) {
+        const mo = v.mound, R = mo.radius(), P = mo.peak();
+        // radio interior seguro: con el lóbulo más estrecho (≥0,79) la altura supera 0,9 m
+        // (los recortes de techo nunca bajan de 0,6 salvo junto a zonas de paso, que se liberan aparte)
+        const rin = P > 1.2 ? 0.79 * R * Math.sqrt(Math.max(0, 1 - Math.pow(1.2 / P, 1 / 0.85))) : 0;
+        regions.push({ x: mo.x, z: mo.z, r: R * 1.2 + 0.5, rin, h: (x, z) => mo.heightAt(x, z) });
+      } }
       else regions.push({ x: v.pile.x, z: v.pile.z, r: this.sim.pileRadius(v.pile) * 1.6 + 0.5 });
     }
     this.nav.refreshDynamic((x, z) => this.piles.heightAt(x, z), 0.9, this._navKeep, regions);

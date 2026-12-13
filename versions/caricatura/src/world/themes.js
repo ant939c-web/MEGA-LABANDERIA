@@ -445,5 +445,5 @@ for (const th of Object.values(THEMES)) {
     th.hemi[1] = '#' + new THREE.Color(th.hemi[1]).lerp(new THREE.Color(th.hemi[0]), 0.45).getHexString();
     th.hemi[2] = Math.max(0.8, th.hemi[2] * 1.35);
   }
-  th.exposure = (th.exposure ?? 1) * 1.1;
+  th.exposure = (th.exposure ?? 1) * (th.bright ? 1.06 : 1.25); // dibujo animado: escenas luminosas
 }

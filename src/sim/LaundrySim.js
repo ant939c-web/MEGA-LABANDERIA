@@ -240,11 +240,12 @@ export class LaundrySim {
 
   /** Busca un hueco libre para un montón nuevo de radio r. */
   findFreeSpot(r, near = null, tries = 240, rand = Math.random) {
-    // primero con el radio pedido; si la lavandería está muy llena, un montón más compacto
-    return this._freeSpot(r, near, tries, rand) || this._freeSpot(Math.max(0.6, r * 0.6), near, tries >> 1, rand);
+    // primero con separación normal; si la lavandería está muy llena, se admite que
+    // toque a otros montones (las zonas de paso se respetan SIEMPRE con el radio real)
+    return this._freeSpot(r, near, tries, rand, 1) || this._freeSpot(r, near, tries >> 1, rand, 0.35);
   }
 
-  _freeSpot(r, near, tries, rand) {
+  _freeSpot(r, near, tries, rand, gap) {
     const [W, D] = this.level.size;
     const hit = (zn, x, z, rad) => { const cx = Math.max(zn.minX, Math.min(x, zn.maxX)), cz = Math.max(zn.minZ, Math.min(z, zn.maxZ)); return Math.hypot(x - cx, z - cz) < rad; };
     for (let k = 0; k < tries; k++) {
@@ -254,7 +255,7 @@ export class LaundrySim {
       if (Math.abs(x) > W / 2 - r - 0.6 || Math.abs(z) > D / 2 - r - 0.6) continue;
       let ok = true;
       for (const zn of this.zones) if (hit(zn, x, z, r + 0.2)) { ok = false; break; }
-      if (ok) for (const p of this.piles) if (p.count > 0 && Math.hypot(p.x - x, p.z - z) < pileRadius(p) + r + 0.6) { ok = false; break; }
+      if (ok) for (const p of this.piles) if (p.count > 0 && Math.hypot(p.x - x, p.z - z) < (pileRadius(p) + r) * gap + 0.6 * gap) { ok = false; break; }
       if (ok) return { x, z };
     }
     return null;

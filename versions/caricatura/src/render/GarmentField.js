@@ -77,7 +77,7 @@ export function patchTexture(mix, kind = 'dirty', seed = 1, palette = null) {
   g.fillStyle = '#3a2a4a'; g.fillRect(0, 0, S, S); // caricatura: fondo morado de tinta, no marrón
   hg.fillStyle = '#000'; hg.fillRect(0, 0, S, S);
   const hex = (col) => '#' + col.getHexString(THREE.SRGBColorSpace);
-  const N = 170; // caricatura: menos prendas y más grandes (se leen de lejos)
+  const N = 230; // caricatura: menos prendas que el original y más grandes (se leen de lejos)
   for (let i = 0; i < N; i++) {
     const layer = i / N; // las de encima quedan más altas en el mapa de alturas
     const type = pickFromMix(table, rand());
@@ -108,11 +108,9 @@ export function patchTexture(mix, kind = 'dirty', seed = 1, palette = null) {
       path(g); g.fillStyle = hex(c); g.fill();
       g.shadowColor = 'transparent'; g.shadowOffsetX = g.shadowOffsetY = 0;
       g.save(); g.clip();
-      // una banda de sombra plana abajo-derecha y un brillo plano arriba-izquierda
-      g.fillStyle = 'rgba(40,20,70,0.22)';
-      g.beginPath(); g.ellipse(0.22, 0.26, 0.62, 0.5, 0.3, 0, Math.PI * 2); g.fill();
-      g.fillStyle = 'rgba(255,255,255,0.16)';
-      g.beginPath(); g.ellipse(-0.2, -0.22, 0.2, 0.09, -0.5, 0, Math.PI * 2); g.fill();
+      // un brillo plano y pequeño arriba-izquierda (nada de manchas ovaladas)
+      g.fillStyle = 'rgba(255,255,255,0.14)';
+      g.beginPath(); g.ellipse(-0.2, -0.22, 0.16, 0.07, -0.5, 0, Math.PI * 2); g.fill();
       // pliegues: trazos de tinta cortos (como en un cómic)
       for (const [fx, fy, fa, fl] of folds.slice(0, 2)) {
         g.save(); g.translate(fx * 0.5, fy * 0.5); g.rotate(fa);

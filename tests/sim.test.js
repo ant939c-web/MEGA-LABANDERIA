@@ -323,3 +323,19 @@ test('avalancha: 20.000 regalos de ropa (suelo + montañas) no congelan la simul
   ok(sim, 'avalancha');
   assert.ok(sim.piles.length <= 140);
 });
+
+test('un montón nuevo nunca se coloca sobre lavadoras, cinta, aparición ni dock (ni con la lavandería llena)', () => {
+  for (const li of [1, 3, 8]) {
+    const sim = new LaundrySim(LEVELS[li]);
+    // llenar la lavandería de montones de regalo
+    for (let i = 0; i < 60; i++) sim.addClothes(20000, { newPile: true });
+    const hit = (zn, x, z, rad) => { const cx = Math.max(zn.minX, Math.min(x, zn.maxX)), cz = Math.max(zn.minZ, Math.min(z, zn.maxZ)); return Math.hypot(x - cx, z - cz) < rad; };
+    for (let k = 0; k < 200; k++) {
+      const r = 1 + (k % 6);
+      const s = sim.findFreeSpot(r);
+      if (!s) continue;
+      for (const zn of sim.zones) assert.ok(!hit(zn, s.x, s.z, r + 0.2), `nivel ${li}: hueco (${s.x.toFixed(1)}, ${s.z.toFixed(1)}) r=${r} invade una zona de paso`);
+    }
+    ok(sim, 'lleno');
+  }
+});
