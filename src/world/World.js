@@ -37,6 +37,9 @@ const LEVEL_GRADE = {
 const LEVEL_RIM = { polar: '#a8d4ff', volcan: '#ff9a5a', neon: '#ff4fd8', espacial: '#7fd0ff', castillo: '#ffb070', tropical: '#a0e8ff', hospital: '#cfe8ff' };
 
 export class World {
+  /** Espacio libre que la ropa deja bajo lámparas, vigas y carteles (cabeza del jugador). */
+  static HEADROOM = 1.0;
+
   constructor({ renderer, level, sim, quality, fx, rankings }) {
     this.r = renderer; this.level = level; this.sim = sim; this.q = quality; this.fx = fx; this.rankings = rankings;
     this.theme = getTheme(level.theme);
@@ -115,6 +118,10 @@ export class World {
     // interactuables fijos
     this.washers.forEach((m, i) => this.interactables.push({ type: 'washer', i, box: m.box, model: m }));
     this.conveyor.boxes.forEach((box3, i) => this.interactables.push({ type: 'belt', i, box: box3 }));
+    // altura libre bajo el techo (lámparas, arañas, vigas, ventiladores...): ninguna
+    // montaña la supera, aunque crezca con los regalos
+    this._buildCeilMap();
+    this.piles.setCeilFn((x, z) => this.ceilAt(x, z), (x, z, r) => this.ceilClear(x, z, r));
     // fusionar decoración estática (lo animado queda fuera de la fusión)
     for (const a of this.animated) if (a.obj?.userData) a.obj.userData.dynamic = true;
     const stats = batchStatic(this.staticGroup);
@@ -413,6 +420,72 @@ export class World {
     const c = this.sim.carrier;
     if (c.tier > 0 && !c.attached) out.push({ type: 'carrier', box: this.carrier.box });
     return out;
+  }
+
+  // ------------------------------------------------------------- altura libre
+  _buildCeilMap() {
+    const { W, D, H } = this;
+    const C = 1, nx = Math.ceil(W / C), nz = Math.ceil(D / C);
+    // ob = altura de lo primero que cuelga (lámpara, viga, cartel, tubería); H si nada
+    const ob = new Float32Array(nx * nz).fill(H);
+    const m = this._ceilMap = { C, nx, nz, x0: -W / 2, z0: -D / 2, ob, v: new Float32Array(nx * nz) };
+    this.group.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    const visit = (o) => {
+      if (o.userData?.noCeil) return; // montañas y ropa: no cuentan
+      if (o.isMesh && !o.isBatchedMesh && !o.isInstancedMesh && o.geometry) {
+        if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+        box.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
+        // sólo lo que está en alto (lámparas, vigas, carteles, tuberías), no el techo
+        const minY = box.min.y;
+        if (minY > 2.2 && minY < H - 0.05) {
+          const pad = 0.35;
+          const i0 = Math.max(0, Math.floor((box.min.x - pad - m.x0) / C)), i1 = Math.min(nx - 1, Math.floor((box.max.x + pad - m.x0) / C));
+          const j0 = Math.max(0, Math.floor((box.min.z - pad - m.z0) / C)), j1 = Math.min(nz - 1, Math.floor((box.max.z + pad - m.z0) / C));
+          for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const k = j * nx + i; if (minY < ob[k]) ob[k] = minY; }
+        }
+      }
+      for (const c of o.children) visit(c);
+    };
+    visit(this.group);
+    // v = altura máxima de la ropa: deja HEADROOM libre para la cabeza del jugador
+    for (let k = 0; k < ob.length; k++) m.v[k] = Math.max(0.6, Math.min(H - 1.2, ob[k] - World.HEADROOM));
+  }
+
+  /** Altura libre mínima en un círculo (x, z, r): la cima de una montaña ahí no puede pasarla. */
+  ceilClear(x, z, r) {
+    const m = this._ceilMap;
+    if (!m) return this.H - 1.2;
+    const i0 = Math.max(0, Math.floor((x - r - m.x0) / m.C)), i1 = Math.min(m.nx - 1, Math.floor((x + r - m.x0) / m.C));
+    const j0 = Math.max(0, Math.floor((z - r - m.z0) / m.C)), j1 = Math.min(m.nz - 1, Math.floor((z + r - m.z0) / m.C));
+    let lo = this.H - 1.2;
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const cx = m.x0 + (i + 0.5) * m.C - x, cz = m.z0 + (j + 0.5) * m.C - z;
+      if (cx * cx + cz * cz > (r + m.C) * (r + m.C)) continue;
+      const h = m.v[j * m.nx + i];
+      if (h < lo) lo = h;
+    }
+    return lo;
+  }
+
+  /** Altura máxima de la ropa en un punto (montañas y suelo físico). */
+  ceilAt(x, z) {
+    const m = this._ceilMap;
+    if (!m) return this.H - 1.2;
+    const i = Math.floor((x - m.x0) / m.C), j = Math.floor((z - m.z0) / m.C);
+    if (i < 0 || j < 0 || i >= m.nx || j >= m.nz) return this.H - 1.2;
+    return m.v[j * m.nx + i];
+  }
+
+  /** Techo real para la cabeza/cámara: lo más bajo que cuelga en un radio r alrededor de (x, z). */
+  headAt(x, z, r = 0.35) {
+    const m = this._ceilMap;
+    if (!m) return this.H;
+    const i0 = Math.max(0, Math.floor((x - r - m.x0) / m.C)), i1 = Math.min(m.nx - 1, Math.floor((x + r - m.x0) / m.C));
+    const j0 = Math.max(0, Math.floor((z - r - m.z0) / m.C)), j1 = Math.min(m.nz - 1, Math.floor((z + r - m.z0) / m.C));
+    let lo = this.H;
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const h = m.ob[j * m.nx + i]; if (h < lo) lo = h; }
+    return lo;
   }
 
   // ------------------------------------------------------------- consultas

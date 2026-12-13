@@ -123,7 +123,11 @@ export class Player {
     }
     // suelo (incluida la montaña de ropa: ¡se puede escalar!)
     const g = this.world.heightAt(this.pos.x, this.pos.z);
-    if ((g - this.pos.y > 0.9 && this.onGround) || (pushing && g > 0.7)) { // demasiado empinado (o con el transporte)
+    // techo: no se puede subir a donde la cabeza tocaría el techo (o una lámpara/viga)
+    const eyeH = (riding ? 2.05 : 1.7) - this.crouch * 0.75;
+    const topAt = (x, z) => Math.min(this.world.H - 0.3, this.world.headAt ? this.world.headAt(x, z) - 0.05 : this.world.H);
+    const tooHigh = g > topAt(this.pos.x, this.pos.z) - eyeH - 0.2 && g > this.pos.y + 0.02;
+    if ((g - this.pos.y > 0.9 && this.onGround) || (pushing && g > 0.7) || tooHigh) { // demasiado empinado, con el transporte o bajo el techo
       this.pos.x = prev.x; this.pos.z = prev.z;
       if (pushing) { const f = this.forward(); const off = CARRIER_OFFSET[tier]; sim.carrier.x = this.pos.x + f.x * off; sim.carrier.z = this.pos.z + f.z * off; }
     }
@@ -143,10 +147,14 @@ export class Player {
     this.stepPhase += sp * dt * (this.running ? 1.25 : 1.6);
     if (Math.floor(prevPhase / PI) !== Math.floor(this.stepPhase / PI) && this.onGround && sp > 0.5) this.audio?.play('step', { gain: g > 0.1 ? 0.5 : 1 });
     this.landKick *= Math.exp(-dt * 8);
-    const eye = (riding ? 2.05 : 1.7) - this.crouch * 0.75;
+    // la cámara nunca atraviesa el techo: al saltar se topa; si una montaña crece
+    // bajo el jugador, la vista se agacha en vez de salir por arriba
+    const top = topAt(this.pos.x, this.pos.z);
+    if (this.pos.y + eyeH + 0.15 > top && this.pos.y > ground + 0.01) { this.pos.y = Math.max(ground, top - eyeH - 0.15); this.vy = Math.min(this.vy, 0); }
+    const eye = Math.max(0.55, Math.min(eyeH, top - this.pos.y - 0.15));
     const bobY = Math.abs(Math.sin(this.stepPhase)) * 0.06 * this.bobAmt * (this.running ? 1.6 : 1);
     const bobX = Math.cos(this.stepPhase) * 0.035 * this.bobAmt;
-    this.camera.position.set(this.pos.x + Math.cos(this.yaw) * bobX, this.pos.y + eye + bobY - this.landKick, this.pos.z - Math.sin(this.yaw) * bobX);
+    this.camera.position.set(this.pos.x + Math.cos(this.yaw) * bobX, Math.min(top - 0.1, this.pos.y + eye + bobY - this.landKick), this.pos.z - Math.sin(this.yaw) * bobX);
     this.camera.rotation.set(this.pitch, this.yaw, Math.cos(this.stepPhase) * 0.006 * this.bobAmt, 'YXZ');
     // límites de seguridad
     const W = this.world.W / 2 - 0.4, D = this.world.D / 2 - 0.4;

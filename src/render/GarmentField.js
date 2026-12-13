@@ -214,8 +214,12 @@ export class GarmentBatch {
  * visual se anima suavemente hacia el tamaño correspondiente.
  */
 export class MoundPile {
-  constructor({ x, z, r, mix, maxInstances = 4000, castShadow = false, kind = 'dirty', seed = 1, baseCount = 1_000_000, heightScale = 0.75, coreColor = '#5b4a3a', maxH = Infinity, palette = null }) {
+  constructor({ x, z, r, mix, maxInstances = 4000, castShadow = false, kind = 'dirty', seed = 1, baseCount = 1_000_000, heightScale = 0.75, coreColor = '#5b4a3a', maxH = Infinity, palette = null, bounds = null, ceilAt = null, ceilMin = Infinity }) {
     this.x = x; this.z = z; this.R = r; this.maxH = maxH;
+    // límites interiores del edificio (mundo): nada de la montaña pasa de las paredes
+    this.bounds = bounds;
+    // altura libre bajo lámparas/vigas (por punto): la ropa nunca la supera
+    this.ceilAt = ceilAt; this.ceilMin = ceilMin;
     this.kind = kind;
     this.baseCount = baseCount;
     this.heightScale = heightScale;
@@ -261,6 +265,9 @@ export class MoundPile {
       p.setXYZ(i, _p.x * n * L, Math.pow(Math.max(0, 1 - r * r), 0.85) * n, _p.z * n * L);
     }
     coreGeo.computeVertexNormals();
+    this.unitPos = Float32Array.from(p.array);
+    this.unitNrm = Float32Array.from(coreGeo.attributes.normal.array);
+    this.coreClamped = false;
     const pt = patchTexture(mix, kind, seed, palette);
     // ~1 prenda por metro sobre la superficie, sea cual sea el radio de la montaña
     const ru = Math.max(4, Math.round(2 * Math.PI * r / 3)), rv = Math.max(2, Math.round(r * 1.2 / 3));
@@ -272,6 +279,49 @@ export class MoundPile {
     this.core.receiveShadow = true;
     this.group.add(this.core);
     this.group.position.set(x, 0, z);
+    this.group.userData.noCeil = true;
+  }
+
+  /** Instala la altura libre (techo/lámparas) y fuerza a recolocar la montaña. */
+  setCeil(fn, min) { this.ceilAt = fn; this.ceilMin = min; this.appliedF = -1; }
+
+  /** ¿Algo del techo limita la altura de esta montaña? */
+  _ceilLimited(H) { return !!this.ceilAt && this.ceilMin < H + 0.3; }
+
+  /** ¿La montaña (con lóbulos y crecimiento) llega a alguna pared? */
+  _touchesWall(R) {
+    const b = this.bounds;
+    if (!b) return false;
+    const r = R * 1.32;
+    return this.x - r < b.minX || this.x + r > b.maxX || this.z - r < b.minZ || this.z + r > b.maxZ;
+  }
+
+  /**
+   * Núcleo: escalado normal o, si toca una pared, vértices recortados contra el
+   * muro (la ropa queda apilada contra la pared, nunca la atraviesa).
+   */
+  _shapeCore(R, H) {
+    const geo = this.core.geometry, pos = geo.attributes.position, nrm = geo.attributes.normal;
+    const sx = R * 0.97, sy = Math.max(0.01, H * 0.94);
+    const limited = this._ceilLimited(H);
+    if (!this._touchesWall(R) && !limited) {
+      if (this.coreClamped) { pos.array.set(this.unitPos); nrm.array.set(this.unitNrm); pos.needsUpdate = nrm.needsUpdate = true; geo.computeBoundingSphere(); this.coreClamped = false; }
+      this.core.scale.set(sx, sy, sx);
+      return;
+    }
+    const b = this.bounds, u = this.unitPos, a = pos.array;
+    const x0 = b ? b.minX - this.x : -Infinity, x1 = b ? b.maxX - this.x : Infinity, z0 = b ? b.minZ - this.z : -Infinity, z1 = b ? b.maxZ - this.z : Infinity;
+    for (let i = 0; i < a.length; i += 3) {
+      const x = Math.max(x0, Math.min(x1, u[i] * sx)), z = Math.max(z0, Math.min(z1, u[i + 2] * sx));
+      let y = u[i + 1] * sy;
+      if (limited && y > this.ceilMin - 0.12) y = Math.min(y, this.ceilAt(this.x + x, this.z + z) - 0.12);
+      a[i] = x; a[i + 1] = Math.max(0, y); a[i + 2] = z;
+    }
+    pos.needsUpdate = true;
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+    this.core.scale.set(1, 1, 1);
+    this.coreClamped = true;
   }
 
   /** Factor de tamaño a partir del número real de prendas (volumen ∝ n). */
@@ -298,7 +348,8 @@ export class MoundPile {
     const R = this.radius(f) * this.lobe(Math.atan2(dz, dx));
     const d2 = (dx * dx + dz * dz) / (R * R);
     if (d2 >= 1) return 0;
-    return this.peak(f) * Math.pow(1 - d2, 0.85);
+    const h = this.peak(f) * Math.pow(1 - d2, 0.85);
+    return this.ceilAt && h > this.ceilMin ? Math.min(h, this.ceilAt(wx, wz)) : h;
   }
 
   normalAt(wx, wz, out) {
@@ -336,7 +387,11 @@ export class MoundPile {
     const f = this.f;
     const R = this.radius(f), H = this.peak(f);
     this.core.visible = f > 0.08;
-    this.core.scale.set(R * 0.97, Math.max(0.01, H * 0.94), R * 0.97);
+    this._shapeCore(R, H);
+    const b = this.bounds, m = 0.35; // margen: el grosor de la prenda tampoco cruza el muro
+    const bx0 = b ? b.minX - this.x + m : -Infinity, bx1 = b ? b.maxX - this.x - m : Infinity;
+    const bz0 = b ? b.minZ - this.z + m : -Infinity, bz1 = b ? b.maxZ - this.z - m : Infinity;
+    const lim = this._ceilLimited(H);
     const visible = Math.min(this.samples.length, Math.ceil(this.count));
     const slope = R > 0 ? H / R : 0, lift = Math.min(1, f) * 0.5, scF = f < 0.3 ? 0.9 : 1;
     const cx = camPos ? camPos.x : this.x, cz = camPos ? camPos.z : this.z;
@@ -348,7 +403,10 @@ export class MoundPile {
         continue;
       }
       if (!s.prep) this._prep(s);
-      const lx = s.pu * R, lz = s.pv * R;
+      const ux = s.pu * R, uz = s.pv * R;
+      const lx = ux < bx0 ? bx0 : ux > bx1 ? bx1 : ux, lz = uz < bz0 ? bz0 : uz > bz1 ? bz1 : uz;
+      // la parte de la montaña que "entraría" en el muro no se dibuja
+      if (Math.abs(ux - lx) + Math.abs(uz - lz) > 0.25) { if (s.id >= 0) { this.batch.release(s.id); s.id = -1; s.lod = -1; } continue; }
       const ddx = this.x + lx - cx, ddz = this.z + lz - cz;
       const lod = camPos && ddx * ddx + ddz * ddz > 484 ? 1 : 0;
       const geo = this.batch.geoId(s.type, s.variant, lod);
@@ -358,7 +416,11 @@ export class MoundPile {
       _q.setFromUnitVectors(_up, _n).multiply(s.q2);
       const sc = s.sc * scF;
       _s.set(sc, sc, sc);
-      _p.set(lx, H * s.g + 0.02 + s.lift * lift - (s.rr > 0.98 ? 0.05 : 0), lz);
+      // la altura sale de la posición SIN recortar: lo que queda contra el muro
+      // está por debajo de la superficie (dentro del núcleo), nunca flotando
+      let y = H * s.g + 0.02 + s.lift * lift - (s.rr > 0.98 ? 0.05 : 0);
+      if (lim && y > this.ceilMin) y = Math.min(y, this.ceilAt(this.x + lx, this.z + lz));
+      _p.set(lx, y, lz);
       _m.compose(_p, _q, _s);
       mesh.setMatrixAt(s.id, _m);
     }

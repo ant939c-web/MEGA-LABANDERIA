@@ -242,7 +242,11 @@ test('layouts: lavadoras y cinta dentro del edificio, sin solapes, montones sin 
     const sim = new LaundrySim(l);
     for (const p of sim.piles) {
       const r = pileRadius(p);
-      assert.ok(Math.abs(p.x) + r <= W / 2 + 0.01 && Math.abs(p.z) + r <= D / 2 + 0.01, `${l.name}: montón fuera`);
+      if (p.role === 'corner' || p.role === 'wall') {
+        // apoyada en la pared: el centro siempre dentro (se dibuja recortada contra el muro)
+        assert.ok(Math.abs(p.x) <= W / 2 - r * 0.25 + 0.01 && Math.abs(p.z) <= D / 2 - r * 0.25 + 0.01, `${l.name}: montón de pared fuera`);
+        assert.ok(p.H <= l.height - 1.2 + 1e-9, `${l.name}: montaña por encima del techo`);
+      } else assert.ok(Math.abs(p.x) + r <= W / 2 + 0.01 && Math.abs(p.z) + r <= D / 2 + 0.01, `${l.name}: montón fuera`);
       for (const w of sim.washers) assert.ok(Math.hypot(p.x - w.access.x, p.z - w.access.z) > r, `${l.name}: montón tapa el acceso de la lavadora ${w.id}`);
       assert.ok(!(Math.abs(p.x - l.dockX) < 6 && p.z - r < -D / 2 + 4.5), `${l.name}: montón en el carril del camión`);
     }

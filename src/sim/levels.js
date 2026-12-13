@@ -15,6 +15,7 @@ export const WASHER_SCALE = 1.6;          // lavadoras industriales gigantes
 export const PILE_DENSITY = 0.16;
 export const FLOOR_CELL = 2;               // la "alfombra" de ropa del suelo se lleva en celdas de 2×2 m
 export const FLOOR_FULL = 450;             // prendas para tapar por completo una celda
+export const CEIL_GAP = 1.2;               // hueco mínimo entre la cima de una montaña y el techo
 export const FLOOR_SHARE = 0.1;            // parte del millón inicial regada por todo el suelo         // radio (m) = PILE_DENSITY · ∛prendas
 
 const N = Math.PI;      // mira al norte (-z)
@@ -295,20 +296,26 @@ export function generatePiles(l) {
   const rand = rng(l.id * 7919 + 13);
   const zones = blockedZones(l);
   const piles = [];
-  const fits = (x, z, r, minGap = 1.6) => {
-    if (x - r < -Wd / 2 + 0.6 || x + r > Wd / 2 - 0.6 || z - r < -Dd / 2 + 0.6 || z + r > Dd / 2 - 0.6) return false;
+  // las montañas apoyadas en pared/esquina pueden "entrar" en el muro: se dibujan
+  // recortadas contra él (apiladas contra la pared), nunca fuera del edificio
+  const fits = (x, z, r, minGap = 1.6, leanOk = false) => {
+    if (leanOk) { if (Math.abs(x) > Wd / 2 - r * 0.25 || Math.abs(z) > Dd / 2 - r * 0.25) return false; }
+    else if (x - r < -Wd / 2 + 0.6 || x + r > Wd / 2 - 0.6 || z - r < -Dd / 2 + 0.6 || z + r > Dd / 2 - 0.6) return false;
     for (const zn of zones) if (rectHitsCircle(zn, x, z, r + 0.3)) return false;
     for (const p of piles) if (Math.hypot(p.x - x, p.z - z) < p.r + r + minGap) return false;
     return true;
   };
+  const lean = (role) => role === 'corner' || role === 'wall';
   const add = (x, z, r, hFrac, role) => {
-    const h = Math.min(H * hFrac, r * 1.45, H - 0.8);
+    // apoyadas en la pared pueden ser más empinadas (la pared las sujeta) y llegar
+    // casi al techo; el tope real lo pone la altura libre bajo lámparas y vigas
+    const h = Math.min((H - CEIL_GAP) * hFrac, r * (lean(role) ? 1.6 : 1.45), H - CEIL_GAP);
     piles.push({ x: +x.toFixed(2), z: +z.toFixed(2), r: +r.toFixed(2), h: +h.toFixed(2), role });
   };
   const place = (cands, r, hFrac, role, shrink = 0.88, minR = 2.2) => {
     let rr = r;
     while (rr >= minR) {
-      for (const [x, z] of cands(rr)) if (fits(x, z, rr)) { add(x, z, rr, hFrac, role); return true; }
+      for (const [x, z] of cands(rr)) if (fits(x, z, rr, 1.6, lean(role))) { add(x, z, rr, hFrac, role); return true; }
       rr *= shrink;
     }
     return false;
@@ -322,28 +329,35 @@ export function generatePiles(l) {
   place((r) => [[end.x + last.dx * (r + 3), end.z + last.dz * (r + 3)]], 4.4 * scale, 0.6, 'belt', 0.88, 1.5);
   // 3) montañas gigantes en las esquinas (casi hasta el techo)
   const corners = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
-  for (const [sx, sz] of corners) place((r) => [[sx * (Wd / 2 - r - 1), sz * (Dd / 2 - r - 1)], [sx * (Wd / 2 - r - 6), sz * (Dd / 2 - r - 1)], [sx * (Wd / 2 - r - 1), sz * (Dd / 2 - r - 6)]], 8 * scale, 0.92, 'corner');
+  // centro dentro de la sala (a 0,35·r de cada muro): el resto queda contra el muro
+  const cornerR = Math.max(7, (H - CEIL_GAP) / 1.6);
+  for (const [sx, sz] of corners) place((r) => {
+    const k = r * 0.35, out = [[sx * (Wd / 2 - k), sz * (Dd / 2 - k)]];
+    for (const d of [3, 6, 10, 14]) out.push([sx * (Wd / 2 - k - d), sz * (Dd / 2 - k)], [sx * (Wd / 2 - k), sz * (Dd / 2 - k - d)]);
+    return out;
+  }, cornerR, 1, 'corner', 0.9, 3);
   // 4) resto: junto a las paredes y en el centro, del más grande al más pequeño
   let guard = 0;
   while (piles.length < l.pileCount && guard++ < 400) {
     const big = piles.length < l.pileCount * 0.7;
-    const r = (big ? 5 + rand() * 2.5 : 3 + rand() * 2) * scale;
     const wall = rand() < 0.55;
+    const r = wall ? (big ? 5.5 + rand() * 3 : 3.5 + rand() * 2) * Math.max(scale, (H - CEIL_GAP) / 13) : (big ? 5 + rand() * 2.5 : 3 + rand() * 2) * scale;
     const cands = (rr) => {
       const out = [];
       for (let k = 0; k < 20; k++) {
         if (wall) {
           const side = Math.floor(rand() * 4);
           const t = (rand() - 0.5) * 0.9;
-          if (side === 0) out.push([t * Wd, -Dd / 2 + rr + 0.8]);
-          else if (side === 1) out.push([t * Wd, Dd / 2 - rr - 0.8]);
-          else if (side === 2) out.push([-Wd / 2 + rr + 0.8, t * Dd]);
-          else out.push([Wd / 2 - rr - 0.8, t * Dd]);
+          const k = rr * 0.45; // apoyada en la pared
+          if (side === 0) out.push([t * Wd, -Dd / 2 + k]);
+          else if (side === 1) out.push([t * Wd, Dd / 2 - k]);
+          else if (side === 2) out.push([-Wd / 2 + k, t * Dd]);
+          else out.push([Wd / 2 - k, t * Dd]);
         } else out.push([(rand() - 0.5) * (Wd - 2 * rr - 4), (rand() - 0.5) * (Dd - 2 * rr - 4)]);
       }
       return out;
     };
-    place(cands, r, 0.55 + rand() * 0.3, wall ? 'wall' : 'center', 0.85, 1.8);
+    place(cands, r, wall ? 0.7 + rand() * 0.3 : 0.55 + rand() * 0.3, wall ? 'wall' : 'center', 0.85, 1.8);
   }
   // 5) ropa regada por los pasillos (montoncitos pequeños)
   const scatter = [];

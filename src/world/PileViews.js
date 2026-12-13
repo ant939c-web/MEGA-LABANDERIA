@@ -19,11 +19,39 @@ export class PileViews {
     this.views = new Map(); // pileId → { pile, type:'mound'|'heap', mound?, box }
     this.offsets = new Map(); // pileId → prendas "en camino" (aún no visibles: camión descargando)
     this.camPos = new THREE.Vector3();
-    // presupuesto de instancias para las montañas iniciales ∝ superficie
+    // interior del edificio: las montañas se recortan contra las paredes
+    const [W, D] = level.size;
+    this.bounds = { minX: -W / 2 + 0.12, maxX: W / 2 - 0.12, minZ: -D / 2 + 0.12, maxZ: D / 2 - 0.12 };
+    this.ceilFn = null; // (x, z) → altura libre (techo, lámparas, vigas)
+    this.ceilMinFn = null;
+    // presupuesto de instancias para las montañas iniciales ∝ superficie VISIBLE
     const big = sim.piles.filter((p) => this._isBig(p));
-    const area = big.reduce((a, p) => a + p.R * p.R, 0) || 1;
+    const area = big.reduce((a, p) => a + p.R * p.R * this._visFrac(p), 0) || 1;
     this.budget = quality.mound;
     this.perArea = this.budget / area;
+  }
+
+  /** Fracción de la base de la montaña que queda dentro del edificio (0..1). */
+  _visFrac(p) {
+    const b = this.bounds, R = p.R * 1.2;
+    let inside = 0, n = 0;
+    for (let i = -6; i <= 6; i++) for (let j = -6; j <= 6; j++) {
+      const u = i / 6, v = j / 6;
+      if (u * u + v * v > 1) continue;
+      n++;
+      const x = p.x + u * R, z = p.z + v * R;
+      if (x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ) inside++;
+    }
+    return n ? Math.max(0.2, inside / n) : 1;
+  }
+
+  /** Altura libre mínima sobre la base de un montón (con su crecimiento máximo). */
+  _ceilMin(p) { return this.ceilMinFn ? this.ceilMinFn(p.x, p.z, p.R * 1.75) : Infinity; }
+
+  /** Instala la altura libre (por punto y mínima en un círculo) y la aplica a las montañas ya creadas. */
+  setCeilFn(atFn, minFn) {
+    this.ceilFn = atFn; this.ceilMinFn = minFn;
+    for (const v of this.views.values()) if (v.type === 'mound') v.mound.setCeil(atFn, this._ceilMin(v.pile));
   }
 
   _isBig(p) { return p.base >= 5000 && p.R >= 2.2 && p.role !== 'scatter' && p.role !== 'drop'; }
@@ -33,10 +61,12 @@ export class PileViews {
   _create(p) {
     const box = new THREE.Box3();
     if (this._isBig(p)) {
-      const inst = Math.round(Math.min(3200, Math.max(160, p.R * p.R * this.perArea)));
+      const vf = this._visFrac(p); // las prendas que quedarían tras el muro no se dibujan
+      const inst = Math.round(Math.min(3200 / vf, Math.max(160 / vf, p.R * p.R * this.perArea)));
       const mound = new MoundPile({
         x: p.x, z: p.z, r: p.R, mix: this._mix(p), maxInstances: inst, castShadow: this.castShadow,
-        seed: p.seed % 10000, baseCount: p.base, heightScale: p.H / p.R, maxH: this.level.height - 0.4,
+        seed: p.seed % 10000, baseCount: p.base, heightScale: p.H / p.R, maxH: this.level.height - 1.2,
+        bounds: this.bounds, ceilAt: this.ceilFn, ceilMin: this._ceilMin(p),
         kind: p.kind === 'foam' ? 'wet' : 'dirty', palette: p.kind === 'foam' ? FOAM_PALETTE : null,
       });
       mound.setCount(p.count);
