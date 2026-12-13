@@ -364,9 +364,9 @@ export function cloth(seed = 21) {
   const rand = rng(seed * 7 + 1);
   // pliegues: crestas sinuosas en direcciones aleatorias
   const folds = [];
-  for (let i = 0; i < 9; i++) folds.push({ a: rand() * Math.PI, f: 2 + rand() * 5, ph: rand() * 6.28, w: 0.04 + rand() * 0.08, k: 0.4 + rand() * 0.6 });
+  for (let i = 0; i < 9; i++) folds.push({ a: rand() * Math.PI, f: 1.5 + rand() * 3, ph: rand() * 6.28, w: 0.07 + rand() * 0.1, k: 0.35 + rand() * 0.5 });
   return generate(`cloth:${seed}`, 512, (u, v, o) => {
-    const t = 96;
+    const t = 128;
     const wx = Math.sin(u * t * Math.PI * 2) * 0.5 + 0.5;
     const wy = Math.sin(v * t * Math.PI * 2) * 0.5 + 0.5;
     const weave = ((Math.floor(u * t) + Math.floor(v * t)) & 1) ? wx : wy;
@@ -383,10 +383,11 @@ export function cloth(seed = 21) {
     const e = Math.min(u, v, 1 - u, 1 - v);
     const hem = e < 0.035 ? 1 : 0;
     const stitch = e > 0.04 && e < 0.05 && (Math.floor((u + v) * 160) & 1) ? 1 : 0;
-    let k = 222 + weave * 22 + fuzz * 12 - fold * 26 + (mottle - 0.5) * 22 - hem * 18 - stitch * 40;
+    // tela limpia: trama suave, pliegues anchos y poco contraste (nada de vetas de mármol)
+    let k = 230 + weave * 12 + fuzz * 5 - fold * 14 + (mottle - 0.5) * 9 - hem * 14 - stitch * 26;
     o[0] = o[1] = o[2] = k;
-    o[3] = weave * 0.12 + fold * 0.55 + fuzz * 0.05 + hem * 0.25 - stitch * 0.1;
-  }, { normalStrength: 3.2 });
+    o[3] = weave * 0.08 + fold * 0.5 + hem * 0.22 - stitch * 0.06;
+  }, { normalStrength: 2.2 });
 }
 
 export function asphalt(seed = 14) {
@@ -496,4 +497,20 @@ export function softSprite(kind = 'soft') {
   t.colorSpace = THREE.SRGBColorSpace;
   cache.set(key, t);
   return t;
+}
+
+/** Chapa grecada de techo industrial (nervios paralelos) con leve suciedad. */
+export function deck(color = '#6a6f76', seed = 16) {
+  const n = new Noise(seed), c = hexToRgb(color);
+  return generate(`deck:${color}:${seed}`, 512, (u, v, o) => {
+    const ribs = 16;
+    const f = (u * ribs) % 1;
+    // perfil trapezoidal: valle plano, flanco, cresta plana
+    const h = f < 0.3 ? 0 : f < 0.42 ? (f - 0.3) / 0.12 : f < 0.78 ? 1 : f < 0.9 ? 1 - (f - 0.78) / 0.12 : 0;
+    const flank = (f > 0.3 && f < 0.42) ? 0.82 : (f > 0.78 && f < 0.9) ? 1.12 : 1;
+    const dirt = n.fbm(u * 2, v * 2, 2, 4);
+    const seam = (v * 4) % 1 < 0.012 ? 0.7 : 1;
+    const k = (0.86 + h * 0.08 + n.n2(u * 120, v * 120, 120) * 0.04 - dirt * 0.14) * flank * seam;
+    o[0] = c[0] * k; o[1] = c[1] * k; o[2] = c[2] * k; o[3] = h;
+  }, { normalStrength: 3, roughFn: () => 0.6 });
 }

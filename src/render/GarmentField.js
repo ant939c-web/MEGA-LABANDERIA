@@ -41,7 +41,7 @@ export function garmentMaterial() {
   const map = f.map.clone(); map.needsUpdate = true; map.repeat.set(1, 1);
   const nrm = f.normalMap.clone(); nrm.needsUpdate = true; nrm.repeat.set(1, 1);
   SHARED_MAT = new THREE.MeshPhysicalMaterial({
-    map, normalMap: nrm, normalScale: new THREE.Vector2(0.9, 0.9),
+    map, normalMap: nrm, normalScale: new THREE.Vector2(0.65, 0.65),
     roughness: 0.93, metalness: 0, side: THREE.DoubleSide, vertexColors: true,
     sheen: 0.25, sheenRoughness: 0.8, sheenColor: new THREE.Color('#bfbfbf'),
   });
@@ -91,9 +91,13 @@ export function patchTexture(mix, kind = 'dirty', seed = 1, palette = null) {
     const sx = sc * (0.85 + rand() * 0.3), sy = sc * (0.55 + rand() * 0.5); // escorzo: tela tumbada
     const folds = [];
     for (let k = 0, nf = 2 + Math.floor(rand() * 4); k < nf; k++) folds.push([rand() - 0.5, rand() - 0.5, rand() * Math.PI, 0.25 + rand() * 0.4]);
+    // silueta suavizada (curvas por los puntos medios): tela, no recortes de papel
     const path = (ctx) => {
+      const L = outline.length;
       ctx.beginPath();
-      outline.forEach(([px, py], j) => (j ? ctx.lineTo(px, -py) : ctx.moveTo(px, -py)));
+      const mx = (j) => (outline[j % L][0] + outline[(j + 1) % L][0]) / 2, my = (j) => -(outline[j % L][1] + outline[(j + 1) % L][1]) / 2;
+      ctx.moveTo(mx(0), my(0));
+      for (let j = 1; j <= L; j++) ctx.quadraticCurveTo(outline[j % L][0], -outline[j % L][1], mx(j), my(j));
       ctx.closePath();
     };
     for (const [ox, oy] of [[0, 0], [S, 0], [-S, 0], [0, S], [0, -S], [S, S], [-S, -S], [S, -S], [-S, S]]) {
@@ -101,34 +105,32 @@ export function patchTexture(mix, kind = 'dirty', seed = 1, palette = null) {
       if (X < -sc || X > S + sc || Y < -sc || Y > S + sc) continue;
       // --- color ---
       g.save(); g.translate(X, Y); g.rotate(a); g.scale(sx, sy);
-      g.shadowColor = 'rgba(0,0,0,0.55)'; g.shadowBlur = 16; g.shadowOffsetX = 5; g.shadowOffsetY = 7;
+      g.shadowColor = 'rgba(0,0,0,0.5)'; g.shadowBlur = 26; g.shadowOffsetX = 4; g.shadowOffsetY = 6;
       path(g); g.fillStyle = hex(c); g.fill();
       g.shadowColor = 'transparent';
       g.clip();
       // volumen: luz arriba-izquierda, bordes que caen en sombra
       const grd = g.createRadialGradient(-0.12, -0.14, 0.02, 0, 0, 0.6);
-      grd.addColorStop(0, 'rgba(255,255,255,0.22)'); grd.addColorStop(0.55, 'rgba(0,0,0,0)'); grd.addColorStop(1, 'rgba(0,0,0,0.42)');
+      grd.addColorStop(0, 'rgba(255,255,255,0.07)'); grd.addColorStop(0.7, 'rgba(0,0,0,0)'); grd.addColorStop(1, 'rgba(0,0,0,0.2)');
       g.fillStyle = grd; g.fillRect(-0.7, -0.7, 1.4, 1.4);
       // pliegues: valle oscuro + cresta clara
       for (const [fx, fy, fa, fl] of folds) {
         g.save(); g.translate(fx * 0.5, fy * 0.5); g.rotate(fa);
         g.lineCap = 'round';
-        g.strokeStyle = 'rgba(0,0,0,0.38)'; g.lineWidth = 0.05;
+        g.strokeStyle = 'rgba(0,0,0,0.22)'; g.lineWidth = 0.08;
         g.beginPath(); g.moveTo(-fl, 0); g.quadraticCurveTo(0, 0.08, fl, 0.02); g.stroke();
-        g.strokeStyle = 'rgba(255,255,255,0.16)'; g.lineWidth = 0.03;
+        g.strokeStyle = 'rgba(255,255,255,0.08)'; g.lineWidth = 0.05;
         g.beginPath(); g.moveTo(-fl, -0.045); g.quadraticCurveTo(0, 0.035, fl, -0.025); g.stroke();
         g.restore();
       }
       // dobladillo y costura
-      path(g); g.lineWidth = 0.035; g.strokeStyle = 'rgba(0,0,0,0.3)'; g.stroke();
-      c2.copy(c).multiplyScalar(1.25);
-      g.setLineDash([0.02, 0.018]); path(g); g.lineWidth = 0.008; g.strokeStyle = hex(c2); g.stroke(); g.setLineDash([]);
+      path(g); g.lineWidth = 0.05; g.strokeStyle = 'rgba(0,0,0,0.14)'; g.stroke();
       g.restore();
       // --- altura ---
       hg.save(); hg.translate(X, Y); hg.rotate(a); hg.scale(sx, sy);
       const base = 40 + layer * 150;
       const hgd = hg.createRadialGradient(0, 0, 0.02, 0, 0, 0.55);
-      hgd.addColorStop(0, `rgb(${base + 60},${base + 60},${base + 60})`); hgd.addColorStop(1, `rgb(${base},${base},${base})`);
+      hgd.addColorStop(0, `rgb(${base + 18},${base + 18},${base + 18})`); hgd.addColorStop(1, `rgb(${base},${base},${base})`);
       path(hg); hg.fillStyle = hgd; hg.fill(); hg.clip();
       for (const [fx, fy, fa, fl] of folds) {
         hg.save(); hg.translate(fx * 0.5, fy * 0.5); hg.rotate(fa);

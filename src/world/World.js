@@ -248,9 +248,24 @@ export class World {
     const trim = M.color(theme.trim, 0.5, 0.2);
     for (const [len, x, z, ry] of [[W, 0, D / 2 - 0.06, 0], [D, -W / 2 + 0.06, 0, PI / 2], [D, W / 2 - 0.06, 0, PI / 2]]) this.staticGroup.add(box(len, 0.25, 0.1, trim, { x, y: 0.125, z, ry, cast: false }));
     // techo
-    const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({ color: theme.ceiling, roughness: 0.9, side: THREE.DoubleSide }));
+    // techo con material real (paneles, chapa grecada o madera) y luz rebotada del
+    // suelo (emisivo tenue): un techo de interior nunca se ve negro
+    const style = theme.ceilingStyle || 'tiles';
+    const cc = new THREE.Color(theme.ceilingPaint || theme.ceiling);
+    const cHex = '#' + cc.getHexString();
+    let cset;
+    if (style === 'deck') cset = cloneSet(T.deck(cHex), W / 9, D / 9);
+    else if (style === 'wood') cset = cloneSet(T.wood(cHex, 31, 8), W / 8, D / 8);
+    else if (style === 'none') cset = {};
+    else cset = cloneSet(T.tiles(cHex, '#' + cc.clone().multiplyScalar(0.72).getHexString(), 8, 41), W / 9.6, D / 9.6);
+    const ceilMat = new THREE.MeshStandardMaterial({ ...cset, color: '#ffffff', roughness: 0.9, side: THREE.DoubleSide });
+    if (!cset.map) ceilMat.color.copy(cc);
+    ceilMat.emissive = cc.clone();
+    ceilMat.emissiveMap = cset.map || null;
+    ceilMat.emissiveIntensity = theme.ceilingBounce ?? 0.28;
+    const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W, D), ceilMat);
     ceil.rotation.x = PI / 2; ceil.position.y = H; this.group.add(ceil);
-    const roof = box(W + 1.2, 0.4, D + 1.2, M.color('#2a2c31', 0.9), { y: H + 0.2, cast: false });
+    const roof = box(W + 1.2, 0.4, D + 1.2, M.color('#2a2c31', 0.9), { y: H + 0.32, cast: false }); // por encima del techo interior (sin z-fighting)
     this.staticGroup.add(roof);
     // muros como colisiones (con hueco de la puerta cerrado por barrera)
     const t = 0.5;

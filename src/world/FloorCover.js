@@ -14,7 +14,8 @@ import { buildMixTable, pickFromMix } from '../sim/garments.js';
 import { FLOOR_FULL } from '../sim/levels.js';
 
 const PX = 4;            // píxeles de máscara por celda
-const MAX_PER_CELL = 9;  // prendas 3D por celda (como máximo)
+const MAX_PER_CELL = 22; // prendas 3D por celda (como máximo, de cerca)
+const FAR_PER_CELL = 7;  // prendas 3D por celda lejos de la cámara
 const _m = new THREE.Matrix4();
 const _p = new THREE.Vector3();
 const _q = new THREE.Quaternion();
@@ -65,7 +66,7 @@ export class FloorCover {
     const map = pt.map.clone(), nrm = pt.normalMap.clone();
     map.repeat.set(W / 3.2, D / 3.2); nrm.repeat.set(W / 3.2, D / 3.2);
     this.mat = new THREE.MeshStandardMaterial({
-      color: '#c9c0b4', map, normalMap: nrm, normalScale: new THREE.Vector2(1.2, 1.2),
+      color: '#9f978c', map, normalMap: nrm, normalScale: new THREE.Vector2(0.45, 0.45),
       alphaMap: this.mask, alphaTest: 0.5, roughness: 1, metalness: 0,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     });
@@ -74,10 +75,13 @@ export class FloorCover {
       sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `
         #ifdef USE_MAP
           vec4 fcMask = texture2D( alphaMap, vAlphaMapUv );
-          vec4 fcA = texture2D( map, vMapUv );
-          vec4 fcB = texture2D( map, mat2( 0.8, -0.6, 0.6, 0.8 ) * vMapUv * 0.61 + vec2( 0.37, 0.11 ) );
+          // de cerca la alfombra pasa a ser la capa de fondo, en sombra y sin detalle
+          // (encima van prendas 3D reales); de lejos tapa todo el piso
+          float fcNear = 1.0 - smoothstep( 3.5, 13.0, length( vViewPosition ) );
+          vec4 fcA = texture2D( map, vMapUv, fcNear * 2.5 );
+          vec4 fcB = texture2D( map, mat2( 0.8, -0.6, 0.6, 0.8 ) * vMapUv * 0.61 + vec2( 0.37, 0.11 ), fcNear * 2.5 );
           vec4 sampledDiffuseColor = mix( fcA, fcB, fcMask.b );
-          sampledDiffuseColor.rgb *= fcMask.r;
+          sampledDiffuseColor.rgb *= fcMask.r * mix( 1.0, 0.5, fcNear );
           diffuseColor *= sampledDiffuseColor;
         #endif
       `);
@@ -152,10 +156,11 @@ export class FloorCover {
     return { items, n: 0, hi: -1, h: -1 };
   }
 
-  _target(c, cam) {
+  _target(c, near) {
     const n = this.shown[c];
     if (n < 1 || !this.F.mask[c]) return 0;
-    return Math.max(1, Math.min(MAX_PER_CELL, Math.round(MAX_PER_CELL * Math.min(1, cellCoverage(n)))));
+    const cap = near ? MAX_PER_CELL : FAR_PER_CELL;
+    return Math.max(1, Math.min(cap, Math.round(cap * Math.min(1, cellCoverage(n)))));
   }
 
   _applyCell(c, rec, want, hi) {
@@ -200,12 +205,12 @@ export class FloorCover {
     for (let k = 0; k < list.length; k += 2) order.push(k);
     order.sort((a, b) => list[a + 1] - list[b + 1]);
     for (const k of order) {
-      const c = list[k], want = this._target(c);
+      const c = list[k], near = list[k + 1] < HI2, want = this._target(c, near);
       let rec = this.cells.get(c);
       if (!want && !rec) continue;
       if (!rec) { rec = this._cellItems(c); this.cells.set(c, rec); }
       seen.add(c);
-      this._applyCell(c, rec, want, list[k + 1] < HI2 ? 1 : 0);
+      this._applyCell(c, rec, want, near ? 1 : 0);
     }
     for (const [c, rec] of this.cells) if (!seen.has(c)) { this._applyCell(c, rec, 0, rec.hi); this.cells.delete(c); }
   }
