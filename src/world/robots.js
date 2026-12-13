@@ -208,7 +208,7 @@ export class RobotView {
     this.spawnT = Math.min(1, this.spawnT + dt * 2);
     const s = 0.2 + 0.8 * (1 - Math.pow(1 - this.spawnT, 3));
     this.root.scale.setScalar(s);
-    const y = heightAt ? Math.min(1.2, heightAt(r.x, r.z)) * 0.85 : 0;
+    const y = heightAt ? heightAt(r.x, r.z) * 0.92 : 0; // sobre la ropa (un poco hundido en la tela), nunca enterrado
     this.root.position.set(r.x, y, r.z);
     // girar suavemente hacia la dirección de movimiento
     let dy = r.yaw - this.root.rotation.y;

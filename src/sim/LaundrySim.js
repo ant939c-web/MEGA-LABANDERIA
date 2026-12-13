@@ -239,7 +239,12 @@ export class LaundrySim {
   }
 
   /** Busca un hueco libre para un montón nuevo de radio r. */
-  findFreeSpot(r, near = null, tries = 80, rand = Math.random) {
+  findFreeSpot(r, near = null, tries = 240, rand = Math.random) {
+    // primero con el radio pedido; si la lavandería está muy llena, un montón más compacto
+    return this._freeSpot(r, near, tries, rand) || this._freeSpot(Math.max(0.6, r * 0.6), near, tries >> 1, rand);
+  }
+
+  _freeSpot(r, near, tries, rand) {
     const [W, D] = this.level.size;
     const hit = (zn, x, z, rad) => { const cx = Math.max(zn.minX, Math.min(x, zn.maxX)), cz = Math.max(zn.minZ, Math.min(z, zn.maxZ)); return Math.hypot(x - cx, z - cz) < rad; };
     for (let k = 0; k < tries; k++) {

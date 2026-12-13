@@ -420,9 +420,11 @@ export class MoundPile {
       let y = H * s.g + 0.02 + s.lift * lift - (s.rr > 0.98 ? 0.05 : 0);
       if (lim && y > this.ceilMin) {
         const c = this.ceilAt(this.x + lx, this.z + lz);
-        // muy recortada (rampa junto a una lavadora o pasillo): no se dibuja, se ve el núcleo
-        if (y - c > 0.5) { if (s.id >= 0) { this.batch.release(s.id); s.id = -1; s.lod = -1; } continue; }
-        if (c < y) y = c;
+        // recortada (techo, lámpara o rampa junto a una lavadora/pasillo): la prenda se
+        // tumba sobre la superficie recortada (a alturas algo distintas: sin parpadeos);
+        // si quedaría muy por debajo de donde estaba, no se dibuja y se ve el núcleo
+        if (y - c > 2) { if (s.id >= 0) { this.batch.release(s.id); s.id = -1; s.lod = -1; } continue; }
+        if (c < y) y = c - s.lift * 0.4;
       }
       const ddx = this.x + lx - cx, ddz = this.z + lz - cz;
       const lod = camPos && ddx * ddx + ddz * ddz > 484 ? 1 : 0;

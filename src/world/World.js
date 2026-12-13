@@ -466,7 +466,7 @@ export class World {
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
         const x = m.x0 + (i + 0.5) * C, z = m.z0 + (j + 0.5) * C;
         const dx = Math.max(zn.minX - x, 0, x - zn.maxX), dz = Math.max(zn.minZ - z, 0, z - zn.maxZ);
-        const cap = 0.12 + Math.max(0, Math.hypot(dx, dz) - 0.71) * 0.9;
+        const cap = 0.12 + Math.max(0, Math.hypot(dx, dz) - 0.71) * 1.6; // rampa empinada: sólo recorta lo que invade la zona
         const k = j * nx + i; if (cap < m.v[k]) m.v[k] = cap;
       }
     }
@@ -488,13 +488,19 @@ export class World {
     return lo;
   }
 
-  /** Altura máxima de la ropa en un punto (montañas y suelo físico). */
+  /**
+   * Altura máxima de la ropa en un punto (montañas y suelo físico). Interpolación
+   * bilineal entre centros de celda: las montañas recortadas forman rampas suaves,
+   * no escalones. Sigue siendo segura: cada celda ya mira a sus vecinas.
+   */
   ceilAt(x, z) {
     const m = this._ceilMap;
     if (!m) return this.H - 1.2;
-    const i = Math.floor((x - m.x0) / m.C), j = Math.floor((z - m.z0) / m.C);
-    if (i < 0 || j < 0 || i >= m.nx || j >= m.nz) return this.H - 1.2;
-    return m.v[j * m.nx + i];
+    const fx = (x - m.x0) / m.C - 0.5, fz = (z - m.z0) / m.C - 0.5;
+    const i0 = Math.floor(fx), j0 = Math.floor(fz), tx = fx - i0, tz = fz - j0;
+    const cl = (i, j) => m.v[Math.max(0, Math.min(m.nz - 1, j)) * m.nx + Math.max(0, Math.min(m.nx - 1, i))];
+    const a = cl(i0, j0), b = cl(i0 + 1, j0), c = cl(i0, j0 + 1), d = cl(i0 + 1, j0 + 1);
+    return (a + (b - a) * tx) + ((c + (d - c) * tx) - (a + (b - a) * tx)) * tz;
   }
 
   /** Techo real para la cabeza/cámara: lo más bajo que cuelga en un radio r alrededor de (x, z). */

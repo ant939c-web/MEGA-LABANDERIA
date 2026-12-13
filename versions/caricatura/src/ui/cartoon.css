@@ -1,0 +1,129 @@
+/* =====================================================================
+   MEGA LAVANDERÍA 3D · EDICIÓN CARICATURA
+   Capa de estilo sobre styles.css: tipografía redondeada, contornos de
+   tinta gruesos, sombras "pegatina" sólidas y colores de caramelo.
+   ===================================================================== */
+@font-face {
+  font-family: 'Fredoka';
+  src: url('/fonts/Fredoka.ttf') format('truetype');
+  font-weight: 300 700;
+  font-display: swap;
+}
+
+:root {
+  --ink: #1d1328;
+  --bg: rgba(43, 27, 77, 0.86);
+  --bg2: #2b1b4d;
+  --line: var(--ink);
+  --txt: #fffaf0;
+  --dim: #cdbfe8;
+  --acc: #ffd23f;
+  --acc2: #ff4f8b;
+  --ok: #6dff9b;
+  --blue: #5fd3ff;
+  --r: 20px;
+  --pop: 0 5px 0 var(--ink);
+  font-family: 'Fredoka', 'Baloo 2', 'Nunito', 'Segoe UI Rounded', 'Arial Rounded MT Bold', system-ui, sans-serif;
+}
+
+body { background: #1a1030; }
+
+/* paneles: pegatinas con borde de tinta y sombra sólida */
+.glass {
+  background: var(--bg);
+  border: 3px solid var(--ink);
+  border-radius: var(--r);
+  box-shadow: var(--pop), inset 0 2px 0 rgba(255,255,255,.12);
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+
+/* contador principal: número de cómic con trazo */
+#counter .lbl { color: var(--acc); letter-spacing: 2px; font-weight: 700; text-shadow: 0 2px 0 var(--ink); }
+#counter .num {
+  font-weight: 700; letter-spacing: 0;
+  background: none; color: #fff; -webkit-text-fill-color: #fff;
+  -webkit-text-stroke: 3px var(--ink); paint-order: stroke fill;
+  text-shadow: 0 5px 0 var(--ink), 0 0 0 transparent; filter: none;
+}
+#counter .bar { height: 14px; border-radius: 10px; border: 3px solid var(--ink); background: #3d2a66; }
+#counter .bar i { background: repeating-linear-gradient(-45deg, #6dff9b 0 10px, #4fe08a 10px 20px); }
+#counter .sub { color: var(--dim); }
+
+@keyframes bump { 0% { transform: scale(1); } 30% { transform: scale(1.22) rotate(-3deg); } 60% { transform: scale(.95) rotate(2deg); } 100% { transform: scale(1); } }
+@keyframes down { 0% { transform: scale(1); } 30% { transform: scale(.88) rotate(2deg); } 60% { transform: scale(1.05); } 100% { transform: scale(1); } }
+
+#levelBox .n { color: var(--acc); font-weight: 700; }
+#levelBox .t { font-weight: 700; font-size: 21px; text-shadow: 0 2px 0 var(--ink); }
+#levelBox .chip { background: #4a3480; border: 2px solid var(--ink); }
+#objectives h4, #pipeline h4, #feed h4, #top h4 { color: var(--acc); letter-spacing: 1px; font-weight: 700; }
+.obj { border-bottom: 2px dotted rgba(205,191,232,.35); }
+.obj .p { height: 7px; border: 2px solid var(--ink); background: #3d2a66; border-radius: 6px; }
+.pl .d { border: 2px solid var(--ink); width: 13px; height: 13px; }
+
+/* botones de caramelo */
+.btn {
+  font-family: inherit; font-weight: 700; letter-spacing: .3px;
+  border: 3px solid var(--ink); border-radius: 16px;
+  box-shadow: 0 5px 0 var(--ink); color: var(--ink);
+  background: linear-gradient(180deg, #ffe680, #ffc61a);
+  transition: transform .08s, box-shadow .08s, filter .1s;
+}
+.btn:hover { transform: translateY(-2px) rotate(-1deg); box-shadow: 0 7px 0 var(--ink); filter: brightness(1.05); }
+.btn:active { transform: translateY(4px); box-shadow: 0 1px 0 var(--ink); }
+.btn.sec { background: linear-gradient(180deg, #a98cf5, #7b5ce0); color: #fff; text-shadow: 0 2px 0 var(--ink); }
+.btn.red { background: linear-gradient(180deg, #ff7aa8, #ff3b78); color: #fff; text-shadow: 0 2px 0 var(--ink); }
+.btn.cyan { background: linear-gradient(180deg, #8ff4ff, #2fd6f0); }
+
+.modal .panel { background: var(--bg2); border: 4px solid var(--ink); border-radius: 26px; box-shadow: 0 10px 0 var(--ink), 0 30px 80px rgba(0,0,0,.5); }
+.modal h2 { font-weight: 700; color: var(--acc); text-shadow: 0 3px 0 var(--ink); -webkit-text-stroke: 1px var(--ink); }
+.card { background: #382563; border: 3px solid var(--ink); border-radius: 18px; box-shadow: 0 4px 0 var(--ink); }
+.lvl { border: 3px solid var(--ink); border-radius: 18px; box-shadow: 0 5px 0 var(--ink); background: linear-gradient(160deg, #4a3480, #2f1f57); }
+.lvl:hover { transform: translateY(-4px) rotate(-1deg); border-color: var(--ink); box-shadow: 0 9px 0 var(--ink); }
+.lvl .sw { border: 2px solid var(--ink); }
+
+input[type=text], input[type=number], select, textarea { border: 3px solid var(--ink) !important; border-radius: 12px !important; background: #fffaf0 !important; color: var(--ink) !important; font-family: inherit; }
+
+/* título: letras de dibujo animado */
+#title {
+  background:
+    radial-gradient(ellipse at 50% 30%, rgba(255,210,63,.28), transparent 60%),
+    radial-gradient(ellipse at 50% 95%, rgba(255,79,139,.3), transparent 60%),
+    rgba(26,16,48,.45);
+}
+#title .logo {
+  font-weight: 700; letter-spacing: -1px; color: #fff;
+  -webkit-text-stroke: 5px var(--ink); paint-order: stroke fill;
+  text-shadow: 0 8px 0 var(--ink), 6px 14px 0 rgba(255,79,139,.85);
+  animation: toonFloat 2.6s ease-in-out infinite;
+}
+#title .logo small { color: var(--acc); -webkit-text-stroke: 3px var(--ink); text-shadow: 0 5px 0 var(--ink); letter-spacing: 3px; }
+#title .logo::after {
+  content: '¡EDICIÓN CARICATURA!';
+  display: block; margin: 14px auto 0; width: max-content;
+  font-size: .2em; letter-spacing: 2px; color: var(--ink);
+  -webkit-text-stroke: 0; text-shadow: none;
+  background: #6dff9b; border: 4px solid var(--ink); border-radius: 999px; padding: 6px 22px;
+  box-shadow: 0 6px 0 var(--ink); transform: rotate(-3deg);
+}
+@keyframes toonFloat { 0%, 100% { transform: translateY(0) rotate(-1deg) scale(1); } 50% { transform: translateY(-12px) rotate(1deg) scale(1.02); } }
+#title .tag { color: #fff; text-shadow: 0 3px 0 var(--ink); font-weight: 600; }
+
+/* notificaciones y avisos con rebote */
+.toast { border: 3px solid var(--ink) !important; border-radius: 16px !important; box-shadow: var(--pop) !important; font-weight: 600; }
+@keyframes toastin { 0% { transform: translateY(-30px) scale(.6); opacity: 0; } 60% { transform: translateY(4px) scale(1.06); opacity: 1; } 100% { transform: none; } }
+.fi { border: 2px solid var(--ink); border-radius: 14px; }
+.ft { font-weight: 700; -webkit-text-stroke: 2px var(--ink); paint-order: stroke fill; }
+#prompt .k { border: 3px solid var(--ink) !important; box-shadow: 0 4px 0 var(--ink); border-radius: 12px !important; }
+#crosshair { filter: drop-shadow(0 0 1px var(--ink)) drop-shadow(0 2px 0 var(--ink)); }
+
+#cine .msg .big, #cine .who .gifter b { -webkit-text-stroke: 3px var(--ink); paint-order: stroke fill; text-shadow: 0 6px 0 var(--ink) !important; }
+
+/* pantalla de carga */
+#boot { background: radial-gradient(circle at 50% 40%, #6a3fc4, #1a1030); }
+#boot .b-logo {
+  font-family: 'Fredoka', system-ui, sans-serif; font-weight: 700;
+  background: none; color: #fff; -webkit-text-fill-color: #fff;
+  -webkit-text-stroke: 4px #1d1328; paint-order: stroke fill; text-shadow: 0 7px 0 #1d1328;
+}
+#boot .b-bar { height: 16px; border: 3px solid #1d1328; background: #2b1b4d; box-shadow: 0 4px 0 #1d1328; }
+#boot .b-bar i { background: repeating-linear-gradient(-45deg, #ffd23f 0 12px, #ff4f8b 12px 24px); }
