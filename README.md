@@ -83,6 +83,15 @@ server/bridge.js   puente TikTok LIVE → WebSocket
 
 **Rendimiento:** nunca se dibuja una prenda como objeto suelto. Las montañas son un núcleo más miles de instancias (`BatchedMesh`, 1 *draw call*) con LOD por distancia. La ropa del suelo es un único plano de tela con máscara de cobertura (bordes orgánicos) más prendas 3D sueltas sólo cerca de la cámara. Las prendas en vuelo usan física selectiva con un número de cuerpos acotado. Hay tres calidades: baja, media y alta.
 
+## Edición Caricatura (`versions/caricatura/`)
+
+En [`versions/caricatura/`](versions/caricatura/) está la **versión estilo dibujo animado**
+del juego: misma jugabilidad, 10 niveles y 1.000.000 de prendas por nivel, con sombreado
+por bandas, contornos de tinta, colores vivos e interfaz de cómic. Es un proyecto
+**independiente** (su propio `package.json`, Vite, pruebas y puente de TikTok), pensado para
+moverlo a otro repositorio: no forma parte de la compilación ni de las pruebas de este
+juego y guarda sus partidas aparte. Instrucciones en su [README](versions/caricatura/README.md).
+
 ## Pruebas
 
 ```bash

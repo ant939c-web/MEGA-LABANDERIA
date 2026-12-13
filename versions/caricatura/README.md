@@ -94,7 +94,7 @@ server/bridge.js   puente TikTok LIVE → WebSocket
 npm test
 ```
 
-Cubren la simulación (el millón exacto, la conservación de prendas, el transporte, la cinta, la espuma, las clasificaciones y el guardado) y la capa en vivo (deduplicación, mapa de regalos y límites).
+Cubren la simulación (el millón exacto, la conservación de prendas, el transporte, la cinta, la espuma, las clasificaciones y el guardado) y la capa en vivo (deduplicación, mapa de regalos y límites). `tests/toon.test.js` comprueba además el estilo caricatura: que el sombreado por bandas, las sombras a dos tonos, el acabado mate y el contorno de tinta se aplican a todos los materiales y que los shaders quedan bien formados.
 
 ## Cómo moverla a otro repositorio
 
