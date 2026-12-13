@@ -22,15 +22,16 @@ export class NavGrid {
   refreshDynamic(heightAt, thr, keep = [], regions = null) {
     const { nx, nz, dyn } = this;
     dyn.fill(0);
-    const scan = (i0, i1, j0, j1) => {
+    const scan = (i0, i1, j0, j1, fn) => {
       for (let j = Math.max(0, j0); j <= Math.min(nz - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(nx - 1, i1); i++) {
         const k = j * nx + i; if (dyn[k]) continue;
         const p = this.toWorld(i, j);
-        if (heightAt(p.x, p.z) > thr) dyn[k] = 1;
+        if (fn(p.x, p.z) > thr) dyn[k] = 1;
       }
     };
-    if (regions) for (const g of regions) { const [a, b] = this.toCell(g.x - g.r, g.z - g.r), [c, d] = this.toCell(g.x + g.r, g.z + g.r); scan(a, c, b, d); }
-    else scan(0, nx - 1, 0, nz - 1);
+    // cada región puede traer su propia función de altura (la de su montaña): mucho más barato
+    if (regions) for (const g of regions) { const [a, b] = this.toCell(g.x - g.r, g.z - g.r), [c, d] = this.toCell(g.x + g.r, g.z + g.r); scan(a, c, b, d, g.h || heightAt); }
+    else scan(0, nx - 1, 0, nz - 1, heightAt);
     for (const k of keep) {
       const [ci, cj] = this.toCell(k.x, k.z); const rc = Math.ceil(k.r / this.cell);
       for (let j = cj - rc; j <= cj + rc; j++) for (let i = ci - rc; i <= ci + rc; i++) if (this.inside(i, j)) dyn[j * nx + i] = 0;
@@ -81,11 +82,13 @@ export class NavGrid {
     const open = [[Math.hypot(gi - si, gj - sj), start]];
     const push = (f, id) => { open.push([f, id]); let c = open.length - 1; while (c > 0) { const p = (c - 1) >> 1; if (open[p][0] <= open[c][0]) break; [open[p], open[c]] = [open[c], open[p]]; c = p; } };
     const pop = () => { const top = open[0]; const last = open.pop(); if (open.length) { open[0] = last; let c = 0; for (;;) { const l = c * 2 + 1, r = l + 1; let m = c; if (l < open.length && open[l][0] < open[m][0]) m = l; if (r < open.length && open[r][0] < open[m][0]) m = r; if (m === c) break; [open[m], open[c]] = [open[c], open[m]]; c = m; } } return top; };
-    let found = false, iter = 0;
+    let found = false, iter = 0, best = start, bestH = Infinity;
     while (open.length && iter++ < 40000) {
       const [, id] = pop();
       if (closed[id]) continue; closed[id] = 1;
       if (id === goal) { found = true; break; }
+      const hh = Math.hypot(gi - id % this.nx, gj - ((id / this.nx) | 0));
+      if (hh < bestH) { bestH = hh; best = id; }
       const i = id % this.nx, j = (id / this.nx) | 0;
       for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
         if (!di && !dj) continue;
@@ -98,9 +101,12 @@ export class NavGrid {
       }
     }
     let pts = [];
-    if (found) { let c = goal; while (c !== -1 && c !== start) { pts.push(this.toWorld(c % this.nx, (c / this.nx) | 0)); c = came[c]; } pts.reverse(); }
+    // sin camino (rodeado de montañas): llega lo más cerca posible, nunca atraviesa
+    const end = found ? goal : best;
+    { let c = end; while (c !== -1 && c !== start) { pts.push(this.toWorld(c % this.nx, (c / this.nx) | 0)); c = came[c]; } pts.reverse(); }
     // si el destino quedó dentro de una montaña, el robot se para al pie
-    pts.push(goalBlocked ? this.toWorld(gi, gj) : { x: to.x, z: to.z });
+    if (found) pts.push(goalBlocked ? this.toWorld(gi, gj) : { x: to.x, z: to.z });
+    else if (!pts.length) pts.push(this.toWorld(si, sj));
     // suavizado por línea de visión
     const smooth = []; let cur = from;
     let k = 0;

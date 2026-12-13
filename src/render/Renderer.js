@@ -99,6 +99,14 @@ export class Renderer {
     this.composer.addPass(this.handsPass);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.45, 0.6, 0.86);
     this.bloom.enabled = this.q.bloom;
+    // seguridad: un píxel no válido (NaN/Inf) no puede extenderse por el bloom y
+    // dejar toda la pantalla en negro
+    {
+      const hp = this.bloom.materialHighPassFilter;
+      hp.fragmentShader = hp.fragmentShader.replace('vec4 texel = texture2D( tDiffuse, vUv );',
+        'vec4 texel = texture2D( tDiffuse, vUv ); if ( any( isnan( texel ) ) || any( isinf( texel ) ) ) texel = vec4( 0.0 );');
+      hp.needsUpdate = true;
+    }
     this.composer.addPass(this.bloom);
     this.output = new OutputPass();
     this.composer.addPass(this.output);

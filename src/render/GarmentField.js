@@ -319,6 +319,14 @@ export class MoundPile {
     }
     pos.needsUpdate = true;
     geo.computeVertexNormals();
+    // vértices aplastados contra muro/techo forman triángulos de área cero: su normal
+    // sería (0,0,0) y el shader daría NaN (el bloom lo extiende y la imagen se va a negro)
+    const na = nrm.array, un = this.unitNrm;
+    for (let i = 0; i < na.length; i += 3) {
+      const l = na[i] * na[i] + na[i + 1] * na[i + 1] + na[i + 2] * na[i + 2];
+      if (!(l > 1e-10)) { na[i] = un[i]; na[i + 1] = un[i + 1]; na[i + 2] = un[i + 2]; }
+    }
+    nrm.needsUpdate = true;
     geo.computeBoundingSphere();
     this.core.scale.set(1, 1, 1);
     this.coreClamped = true;

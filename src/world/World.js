@@ -515,7 +515,7 @@ export class World {
     const regions = [];
     for (const v of this.piles.views.values()) {
       if (v.pile.count <= 0) continue;
-      if (v.type === 'mound') { if (v.mound.f > 0 && v.mound.peak() > 0.9) regions.push({ x: v.mound.x, z: v.mound.z, r: v.mound.radius() * 1.35 + 0.5 }); }
+      if (v.type === 'mound') { if (v.mound.f > 0 && v.mound.peak() > 0.9) { const mo = v.mound; regions.push({ x: mo.x, z: mo.z, r: mo.radius() * 1.2 + 0.5, h: (x, z) => mo.heightAt(x, z) }); } }
       else regions.push({ x: v.pile.x, z: v.pile.z, r: this.sim.pileRadius(v.pile) * 1.6 + 0.5 });
     }
     this.nav.refreshDynamic((x, z) => this.piles.heightAt(x, z), 0.9, this._navKeep, regions);
