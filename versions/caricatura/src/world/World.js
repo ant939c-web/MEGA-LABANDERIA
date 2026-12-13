@@ -520,7 +520,8 @@ export class World {
     this._navT = this.time || 1e-3;
     const regions = [];
     for (const v of this.piles.views.values()) {
-      if (v.pile.count <= 0) continue;
+      // las montañas se juzgan por su forma visible (una vaciada tarda en bajar)
+      if (v.type !== 'mound' && v.pile.count <= 0) continue;
       if (v.type === 'mound') { if (v.mound.f > 0 && v.mound.peak() > 0.9) {
         const mo = v.mound, R = mo.radius(), P = mo.peak();
         // radio interior seguro: con el lóbulo más estrecho (≥0,79) la altura supera 0,9 m
