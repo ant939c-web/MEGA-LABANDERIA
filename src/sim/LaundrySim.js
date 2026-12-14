@@ -483,13 +483,29 @@ export class LaundrySim {
       }
     }
     if (!p) {
-      // crece una montaña existente (más probable cuanto más grande)
+      // crece una montaña existente (más probable cuanto más grande), pero sólo las
+      // que, ya crecidas, no tapan el acceso a una lavadora
       const live = this.piles.filter((q) => q.role !== 'scatter' && q.role !== 'drop');
-      const pool = live.length ? live : this.piles;
-      let tot = 0; for (const q of pool) tot += q.base;
-      let r = Math.random() * tot;
-      p = pool[0];
-      for (const q of pool) { r -= q.base; if (r <= 0) { p = q; break; } }
+      const roomy = live.filter((q) => this._growClearance(q, n) >= 0);
+      if (!roomy.length && this.piles.length < MAX_PILES) {
+        const spot = this.findFreeSpot(Math.min(pileRadiusFor(n), 7));
+        if (spot) {
+          p = this._mkPile(spot.x, spot.z, 0, { role: opts.role || 'gift', base: Math.max(n, 400), kind: opts.kind || 'mixed', owner: opts.owner || null });
+          this.piles.push(p);
+          this.emit('pileAdded', p);
+        }
+      }
+      if (!p && roomy.length) {
+        let tot = 0; for (const q of roomy) tot += q.base;
+        let r = Math.random() * tot;
+        p = roomy[0];
+        for (const q of roomy) { r -= q.base; if (r <= 0) { p = q; break; } }
+      }
+      if (!p) {
+        // todo lleno: la montaña que más margen deja
+        const pool = live.length ? live : this.piles;
+        p = pool.reduce((b, q) => (!b || this._growClearance(q, n) > this._growClearance(b, n) ? q : b), null);
+      }
     }
     p.count += n;
     if (opts.kind === 'boxers' && p.kind === 'mixed' && p.count === n) p.kind = 'boxers';
@@ -501,6 +517,18 @@ export class LaundrySim {
   }
 
   /** Cae ropa en la cinta transportadora. Si se llena, se desborda en un montón junto a la tolva. */
+  /** Margen (m) entre la montaña `q` crecida con `n` prendas y el acceso a las lavadoras. */
+  _growClearance(q, n) {
+    const r = pileRadius({ ...q, count: q.count + n });
+    let m = Infinity;
+    for (const z of this.zones) {
+      if (!z.access) continue;
+      const dx = Math.max(z.minX - q.x, 0, q.x - z.maxX), dz = Math.max(z.minZ - q.z, 0, q.z - z.maxZ);
+      m = Math.min(m, Math.hypot(dx, dz) - r);
+    }
+    return m;
+  }
+
   addToBelt(n, owner = null) {
     n = Math.max(0, Math.floor(n));
     if (!n) return { onBelt: 0, spill: 0 };
