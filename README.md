@@ -92,6 +92,16 @@ por bandas, contornos de tinta, colores vivos e interfaz de cómic. Es un proyec
 moverlo a otro repositorio: no forma parte de la compilación ni de las pruebas de este
 juego y guarda sus partidas aparte. Instrucciones en su [README](versions/caricatura/README.md).
 
+## Modo Historia (`versions/historia/`)
+
+En [`versions/historia/`](versions/historia/) está el **Modo Historia**: una aventura de 10
+capítulos («El Millón de Doña Rosa») cuya meta es lavar **1.000.000 de prendas** en total.
+Los espectadores **sólo miran** (no hay regalos ni eventos en vivo). Tiene diálogos, entregas
+de clientes, averías que hay que reparar, encargos urgentes, carga que pesa, 3 dificultades y
+19 mejoras permanentes; una partida en Normal dura entre hora y media y dos horas. También es
+un proyecto **independiente** con sus propias partidas guardadas. Instrucciones en su
+[README](versions/historia/README.md).
+
 ## Pruebas
 
 ```bash
