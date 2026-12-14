@@ -7,6 +7,14 @@ import { getTheme } from '../world/themes.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const fmt = (n) => Math.floor(n).toLocaleString('es-ES');
+/** Duración legible: «45 s», «12 min», «1 h 05 min». */
+const dur = (sec) => {
+  sec = Math.max(0, Math.floor(sec || 0));
+  if (sec < 60) return `${sec} s`;
+  const m = Math.floor(sec / 60);
+  if (m < 60) return `${m} min`;
+  return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`;
+};
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const initials = (s) => esc(String(s || '?').trim().slice(0, 1).toUpperCase());
 const avatar = (u) => (u?.avatar && /^https:\/\//.test(u.avatar) ? `<img src="${esc(u.avatar)}" referrerpolicy="no-referrer" alt="">` : `<span class="av">${initials(u?.nickname)}</span>`);
@@ -299,6 +307,10 @@ export class UI {
     this.el.modalRoot.appendChild(m);
     this.modal = { el: m, onClose };
     m.querySelectorAll('[data-close]').forEach((b) => (b.onclick = () => this.closeModal()));
+    // barras deslizantes: parte rellena hasta el valor (los valores se ponen tras crear la ventana)
+    const fill = (r) => { const lo = +r.min || 0, hi = +r.max || 100; r.style.setProperty('--p', `${((+r.value - lo) / (hi - lo || 1)) * 100}%`); };
+    m.addEventListener('input', (e) => { if (e.target.type === 'range') fill(e.target); });
+    queueMicrotask(() => m.querySelectorAll('input[type=range]').forEach(fill));
     return m;
   }
 
@@ -597,7 +609,6 @@ export class UI {
     const g = this.game, sim = g.sim, p = g.profile.data;
     const st = sim.stats;
     const row = (k, v) => `<div class="stat"><span>${k}</span><b>${v}</b></div>`;
-    const h = Math.floor(st.playTime / 3600), mi = Math.floor(st.playTime / 60) % 60;
     const allTop = g.profile.topGiftersAllTime(8).map((x, i) => `<div class="tg"><span class="m">${i + 1}</span>${avatar(x)}<span>${esc(x.nickname)}</span><span class="v">💎${fmt(x.diamonds)} · 🎁${fmt(x.gifts)}</span></div>`).join('') || '<p>Aún no hay donadores.</p>';
     const ach = ACHIEVEMENTS.map((a) => `<div class="ach ${p.achievements[a.id] ? 'on' : ''}"><span class="i">${a.icon}</span><div><b>${esc(a.name)}</b><br><small>${esc(a.desc)}</small></div></div>`).join('');
     this._modal(`<h2>📊 Estadísticas y récords</h2>
@@ -606,13 +617,13 @@ export class UI {
           ${row('Prendas totales', fmt(sim.introduced))}${row('Pendientes', fmt(sim.pending))}${row('Lavadas', fmt(sim.washed))}
           ${row('Recogidas', fmt(st.picked))}${row('Cogidas de la cinta', fmt(st.beltPicked))}${row('Montones despejados', fmt(st.pilesCleared))}${row('Ciclos de lavado', fmt(st.washCycles))}
           ${row('Añadidas por seguidores', fmt(st.added))}${row('Camiones recibidos', fmt(st.trucks))}${row('Por la cinta', fmt(st.beltAdded))}${row('Desbordadas de la cinta', fmt(st.beltOverflow))}${row('Explosiones de espuma', fmt(st.foams))}
-          ${row('Lavadas por regalos', fmt(st.giftWashed))}${row('Lavadas por robots', fmt(st.robotWashed))}${row('Monedas ganadas', fmt(st.coinsEarned))}${row('Tiempo jugado', `${h} h ${mi} min`)}</div>
+          ${row('Lavadas por regalos', fmt(st.giftWashed))}${row('Lavadas por robots', fmt(st.robotWashed))}${row('Monedas ganadas', fmt(st.coinsEarned))}${row('Tiempo jugado', dur(st.playTime))}</div>
         <div class="card"><h3>Totales y récords</h3>
           ${row('Prendas lavadas (total)', fmt(p.totals.washed))}${row('Regalos recibidos', fmt(p.totals.gifts))}${row('Diamantes', fmt(p.totals.diamonds))}
           ${row('Camiones de calzoncillos', fmt(p.totals.trucks))}${row('Calzoncillos recibidos', fmt(p.totals.truckClothes))}
           ${row('Mayor camión', p.records.biggestTruck ? `${fmt(p.records.biggestTruck)} (${esc(p.records.biggestTruckBy)})` : '—')}
           ${row('Más regalos en una sesión', fmt(p.records.mostGiftsSession))}${row('Niveles completados', Object.values(p.levels).filter((l) => l.cleared).length + ' / 10')}
-          ${row('Tiempo total', `${Math.floor(p.totals.playTime / 3600)} h ${Math.floor(p.totals.playTime / 60) % 60} min`)}
+          ${row('Tiempo total', dur(p.totals.playTime))}
           ${row('Eventos en vivo (sesión)', fmt(g.router.stats.events))}${row('Duplicados descartados', fmt(g.router.stats.duplicates))}</div>
         <div class="card"><h3>Mejores donadores (histórico)</h3>${allTop}</div>
       </div>
@@ -621,10 +632,18 @@ export class UI {
   }
 
   showLevelComplete(level, sim, nextUnlocked) {
-    const mins = Math.floor(sim.stats.playTime / 60);
-    const m = this._modal(`<div style="text-align:center"><div style="font-size:70px">👑</div><h2>¡${esc(level.name)} COMPLETADA!</h2>
-      <p>Has lavado <b>${fmt(sim.introduced)}</b> prendas (incluidas ${fmt(sim.stats.added)} enviadas por tus seguidores) en ${mins} minutos.</p>
-      <div class="row" style="justify-content:center;margin-top:14px">${level.index < 9 ? '<button class="btn" id="cNext">Siguiente nivel ▶</button>' : '<button class="btn" data-close>¡Eres leyenda!</button>'}<button class="btn sec" data-close>Seguir aquí</button></div></div>`, { onClose: () => this.game.resume() });
+    const rk = this.game.rankings;
+    const sent = rk?.top('sent', 1)[0], helped = rk?.top('helped', 1)[0];
+    const hero = (u, label, color) => (u ? `<div class="lc-hero" style="--c:${color}">${avatar(u)}<div><small>${label}</small><b>${esc(u.nickname)}</b><span>${fmt(u.total)}</span></div></div>` : '');
+    const m = this._modal(`<div class="lc"><div class="lc-crown">👑</div><div class="lc-kicker">NIVEL ${level.index + 1} SUPERADO</div><h2>¡${esc(level.name)} COMPLETADA!</h2>
+      <div class="lc-stats">
+        <div><b>${fmt(sim.introduced)}</b><small>prendas lavadas</small></div>
+        <div><b>${fmt(sim.stats.added)}</b><small>enviadas por seguidores</small></div>
+        <div><b>${dur(sim.stats.playTime)}</b><small>tiempo</small></div>
+        <div><b>💰 ${fmt(sim.stats.coinsEarned)}</b><small>monedas</small></div>
+      </div>
+      ${sent || helped ? `<div class="lc-heroes">${hero(sent, 'Más ropa enviada', '#ff5c8a')}${hero(helped, 'Más ayuda lavando', '#25f4ee')}</div>` : ''}
+      <div class="row" style="justify-content:center;margin-top:16px">${level.index < 9 ? '<button class="btn" id="cNext">Siguiente nivel ▶</button>' : '<button class="btn" data-close>¡Eres leyenda!</button>'}<button class="btn sec" data-close>Seguir aquí</button></div></div>`, { onClose: () => this.game.resume() });
     const n = $('#cNext', m);
     if (n) n.onclick = () => { this.closeModal(); this.game.startLevel(level.index + 1); };
   }

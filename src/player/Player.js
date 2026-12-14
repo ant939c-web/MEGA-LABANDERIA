@@ -26,7 +26,9 @@ export class Player {
 
   spawn(level) {
     this.pos.set(level.spawn.x, 0, level.spawn.z);
-    this.yaw = level.spawn.yaw; this.pitch = -0.05;
+    // se empieza mirando hacia el centro de la lavandería (las montañas), no a la pared
+    const { x, z } = level.spawn;
+    this.yaw = Math.hypot(x, z) > 2 ? Math.atan2(x, z) : level.spawn.yaw; this.pitch = 0.02;
     this.vel.set(0, 0, 0); this.vy = 0;
   }
 
