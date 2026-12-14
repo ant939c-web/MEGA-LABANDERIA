@@ -16,6 +16,7 @@ import { UPGRADE_INDEX, TRANSPORT } from '../sim/upgrades.js';
 import { EventRouter } from '../live/EventRouter.js';
 import { Rankings } from '../live/Rankings.js';
 import { LiveClient } from '../live/LiveClient.js';
+import { inJint, jintGiftConfig, startJint } from '../live/Jint.js';
 import { Profile } from './Profile.js';
 import { UI } from '../ui/UI.js';
 import BUNDLED_GIFTS from '../../public/config/gifts.json';
@@ -52,7 +53,9 @@ export class Game {
 
     // configuración inmediata (incluida en el build); luego se intenta leer config/gifts.json editable
     this.defaultGiftConfig = structuredClone(BUNDLED_GIFTS);
-    this.giftConfig = this._loadGiftConfigLocal() || structuredClone(BUNDLED_GIFTS);
+    this.jint = inJint(); // abierto desde jint.live: el directo llega por su SDK, no por nuestro puente
+    this.giftConfig = this.jint ? jintGiftConfig(structuredClone(BUNDLED_GIFTS)) : this._loadGiftConfigLocal() || structuredClone(BUNDLED_GIFTS);
+    if (this.jint) document.body.classList.add('jint');
     this.router = new EventRouter(this.giftConfig, {
       onAction: (a) => this.pendingActions.push(a),
       onEvent: (ev) => this._onLiveEvent(ev),
@@ -77,8 +80,13 @@ export class Game {
 
     this.applySettings();
     this.loadLevel(Math.min(this.profile.data.lastLevel || 0, LEVELS.length - 1));
-    this._fetchGiftConfig();
-    if (this.settings.autoConnect) this.connectLive(false);
+    if (this.jint) {
+      startJint(this);
+      this.ui.setLive({ socket: 'jint', tiktok: false, username: '' });
+    } else {
+      this._fetchGiftConfig();
+      if (this.settings.autoConnect) this.connectLive(false);
+    }
 
     this.timer = new THREE.Timer();
     this.timer.connect?.(document);
@@ -86,6 +94,13 @@ export class Game {
     this._tick = () => this.frame();
     this.renderer.renderer.setAnimationLoop(this._tick);
     window.__game = this; // útil para depurar desde la consola
+    if (this.jint) {
+      // como el resto de juegos de JINT.live, entra directo a la partida (basta un clic para tomar el control)
+      addEventListener('pointerdown', () => this.audio.init(), { once: true });
+      // dentro de JINT no se guarda nada entre sesiones: sin esto «Cómo jugar» saldría en cada directo (sigue en Esc)
+      this.profile.data.seenHelp = true;
+      this.startLevel(this.profile.data.lastLevel || 0);
+    }
   }
 
   // ------------------------------------------------------------ niveles
@@ -252,6 +267,7 @@ export class Game {
   }
 
   saveGiftConfig(cfg) {
+    if (this.jint) cfg = { ...cfg, gifts: this.giftConfig.gifts }; // en JINT los regalos los elige el streamer en jint.live
     this.giftConfig = cfg;
     this.router.setConfig(cfg);
     try { localStorage.setItem(GIFT_KEY, JSON.stringify(cfg)); } catch { /* sin almacenamiento */ }
@@ -265,6 +281,7 @@ export class Game {
   }
 
   connectLive(force) {
+    if (this.jint) return;
     const s = this.settings;
     if (this.live.url !== s.wsUrl || force) { this.live.disconnect(); }
     this.live.url = s.wsUrl;

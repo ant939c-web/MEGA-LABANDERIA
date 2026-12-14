@@ -201,7 +201,7 @@ export class UI {
   setLive(st) {
     const on = st.tiktok;
     this.el.live.classList.toggle('on', on);
-    this.el.liveTxt.textContent = on ? `TikTok LIVE: @${st.username || 'conectado'}` : st.socket === 'open' ? 'Puente conectado · esperando TikTok' : st.socket === 'connecting' ? 'Conectando con el puente…' : 'TikTok LIVE: desconectado (F2 simulador)';
+    this.el.liveTxt.textContent = on ? `TikTok LIVE: @${st.username || 'conectado'}` : st.socket === 'jint' ? (st.error || 'JINT.live · esperando el directo') : st.socket === 'open' ? 'Puente conectado · esperando TikTok' : st.socket === 'connecting' ? 'Conectando con el puente…' : 'TikTok LIVE: desconectado (F2 simulador)';
   }
 
   prompt(state, sim, player) {

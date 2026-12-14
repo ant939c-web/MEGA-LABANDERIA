@@ -148,3 +148,6 @@ input[type=checkbox] { width: 20px; height: 20px; }
 .lc-hero { background: #382563; border: 3px solid var(--ink); box-shadow: 0 4px 0 var(--ink); }
 .lc-hero img, .lc-hero .av { border: 2px solid var(--ink); }
 .lc-crown { animation: toonFloat 1.6s ease-in-out infinite; }
+
+/* Modo JINT.live: la conexión y los regalos se configuran en jint.live, no dentro del juego */
+body.jint #tLive, body.jint #pLive, body.jint [data-tab="gifts"], body.jint [data-tab="other"] { display: none !important; }

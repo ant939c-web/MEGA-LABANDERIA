@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "bridge": "node server/bridge.js",
     "start": "node server/bridge.js --serve",
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests/*.test.js",
+    "build:jint": "node tools/build-jint.mjs"
   },
   "dependencies": {
     "three": "^0.187.0",
