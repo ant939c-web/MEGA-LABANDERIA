@@ -28,6 +28,8 @@ npm run build && npm start
 
 En TikTok LIVE Studio u OBS, captura la ventana del navegador.
 
+Por seguridad, el puente sólo acepta conexiones de este mismo ordenador y del propio juego. Si OBS está en otro equipo de tu red, arráncalo con `--host 0.0.0.0` (por ejemplo `npm start -- --host 0.0.0.0`); entonces cualquiera en esa red puede conectarse.
+
 ## Controles
 
 | Tecla | Acción |

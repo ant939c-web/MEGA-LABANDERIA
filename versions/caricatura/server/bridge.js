@@ -10,8 +10,12 @@
 //   npm run bridge -- --user mi_usuario → se conecta directamente
 //   npm start                           → puente + servidor del juego compilado (dist/) en http://localhost:8080
 //
-// Opciones: --user <u>  --port <8787>  --serve  --http-port <8080>  --sign-key <clave Euler opcional>
-// Variables de entorno equivalentes: TIKTOK_USERNAME, BRIDGE_PORT, HTTP_PORT, SIGN_API_KEY.
+// Opciones: --user <u>  --port <8787>  --serve  --http-port <8080>  --host <127.0.0.1>  --sign-key <clave Euler opcional>
+// Variables de entorno equivalentes: TIKTOK_USERNAME, BRIDGE_PORT, HTTP_PORT, BRIDGE_HOST, SIGN_API_KEY.
+//
+// Por seguridad, el puente y el servidor sólo escuchan en este ordenador (127.0.0.1) y el
+// WebSocket sólo acepta conexiones del propio juego. Para abrirlo a la red local (otro PC
+// con OBS, por ejemplo) usa --host 0.0.0.0: entonces cualquiera en tu red puede conectarse.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,6 +35,7 @@ const opt = (name, env, def) => {
 const PORT = Number(opt('port', 'BRIDGE_PORT', 8787));
 const HTTP_PORT = Number(opt('http-port', 'HTTP_PORT', 8080));
 const SERVE = args.includes('--serve');
+const HOST = opt('host', 'BRIDGE_HOST', '127.0.0.1');
 const SIGN_KEY = opt('sign-key', 'SIGN_API_KEY', undefined);
 let wantedUser = clean(opt('user', 'TIKTOK_USERNAME', ''));
 
@@ -38,7 +43,27 @@ function clean(u) { return String(u || '').trim().replace(/^@/, '').replace(/[^\
 const log = (...a) => console.log(new Date().toLocaleTimeString('es-ES'), ...a);
 
 // ---------------------------------------------------------------- WebSocket
-const wss = new WebSocketServer({ port: PORT });
+// Sólo el juego puede hablar con el puente: sin esta comprobación, cualquier página abierta
+// en el navegador podría conectarse a ws://localhost y cambiar o cortar el directo.
+const LOCAL_NAMES = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+function originAllowed(origin, hostHeader) {
+  if (!origin || origin === 'null') return true; // programas locales y archivos abiertos sin servidor
+  let u;
+  try { u = new URL(origin); } catch { return false; }
+  if (LOCAL_NAMES.has(u.hostname)) return true;
+  // abierto a la red con --host: se acepta el juego servido desde la misma dirección del puente
+  const reqHost = String(hostHeader || '').replace(/:\d+$/, '');
+  return HOST !== '127.0.0.1' && u.hostname === reqHost;
+}
+const wss = new WebSocketServer({
+  host: HOST,
+  port: PORT,
+  verifyClient: ({ origin, req }) => {
+    const ok = originAllowed(origin, req.headers.host);
+    if (!ok) log(`⛔ Conexión rechazada desde ${origin}`);
+    return ok;
+  },
+});
 const status = { type: 'status', connected: false, room: '', username: '', error: '' };
 const stats = { events: 0, duplicates: 0, gifts: 0, diamonds: 0 };
 
@@ -65,7 +90,7 @@ wss.on('connection', (ws, req) => {
     } else if (m.type === 'ping') ws.send('{"type":"pong"}');
   });
 });
-wss.on('listening', () => log(`🔌 Puente WebSocket escuchando en ws://localhost:${PORT}`));
+wss.on('listening', () => log(`🔌 Puente WebSocket escuchando en ws://${HOST === '127.0.0.1' ? 'localhost' : HOST}:${PORT}`));
 wss.on('error', (e) => { console.error('Error del servidor WebSocket:', e.message); process.exit(1); });
 
 // ------------------------------------------------------------------ TikTok
@@ -156,16 +181,18 @@ if (SERVE) {
   }
   const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
   http.createServer((req, res) => {
-    let p = decodeURIComponent((req.url || '/').split('?')[0]);
+    // Una dirección mal formada (p. ej. /%E0) no debe tumbar el puente en pleno directo.
+    let p;
+    try { p = decodeURIComponent((req.url || '/').split('?')[0]); } catch { res.writeHead(400); res.end('Dirección no válida'); return; }
     if (p === '/') p = '/index.html';
     const file = path.normalize(path.join(root, p));
-    if (!file.startsWith(root)) { res.writeHead(403); res.end(); return; }
+    if (file !== root && !file.startsWith(root + path.sep)) { res.writeHead(403); res.end(); return; }
     fs.readFile(file, (err, buf) => {
       if (err) { res.writeHead(404); res.end('No encontrado'); return; }
       res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
       res.end(buf);
     });
-  }).listen(HTTP_PORT, () => log(`🌐 Juego disponible en http://localhost:${HTTP_PORT}`));
+  }).listen(HTTP_PORT, HOST, () => log(`🌐 Juego disponible en http://localhost:${HTTP_PORT}`));
 }
 
 setInterval(() => {
