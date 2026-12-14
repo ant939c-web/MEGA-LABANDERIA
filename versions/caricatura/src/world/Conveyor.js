@@ -131,10 +131,14 @@ export class ConveyorModel {
     const rand = rng(Math.floor(it.seed * 1e6) + g.length * 7);
     while (g.length < k) {
       const type = pickFromMix(this.table, rand());
-      const iid = this.batch.alloc(this.batch.geoId(type, rand() < 0.5 ? 0 : 1, 0));
+      const geo = this.batch.geoId(type, rand() < 0.5 ? 0 : 1, 0);
+      const iid = this.batch.alloc(geo);
       if (iid < 0) break;
       this.batch.set(iid, null, null, garmentColor(type, 'dirty', rand()));
-      g.push({ iid, type, ox: (rand() - 0.5) * 1.4, oz: (rand() - 0.5) * 0.45, yaw: rand() * 6.28, tilt: (rand() - 0.5) * 0.6, lift: rand() });
+      const o = { iid, type, ox: (rand() - 0.5) * 1.4, oz: (rand() - 0.5) * 0.45, yaw: rand() * 6.28, tilt: (rand() - 0.5) * 0.6, lift: rand() };
+      // cuánto baja la prenda bajo su origen: va apoyada sobre la banda, no metida dentro
+      o.low = this.batch.sink(geo, _q.setFromEuler(_e.set(o.tilt, o.yaw, o.tilt * 0.5)), 0.85);
+      g.push(o);
     }
     while (g.length > k) this.batch.release(g.pop().iid);
     return g;
@@ -176,7 +180,7 @@ export class ConveyorModel {
         _e.set(o.tilt, o.yaw + dirA, o.tilt * 0.5);
         _q.setFromEuler(_e);
         _s.setScalar(0.85);
-        _p.set(wx, y0 + j * 0.04 + o.lift * 0.06 * (1 + overload * 4), wz);
+        _p.set(wx, y0 + o.low + j * 0.04 + o.lift * 0.06 * (1 + overload * 4), wz);
         _m.compose(_p, _q, _s);
         this.batch.mesh.setMatrixAt(o.iid, _m);
       }

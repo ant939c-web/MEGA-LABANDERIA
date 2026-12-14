@@ -11,7 +11,7 @@
 //    acompaña a la superficie de la montaña y se funde con ella.
 import * as THREE from 'three';
 import { GARMENT_TYPES, buildMixTable, pickFromMix } from '../sim/garments.js';
-import { garmentLibrary, OUTLINES } from './GarmentGeometry.js';
+import { garmentLibrary, OUTLINES, sinkDepth } from './GarmentGeometry.js';
 import { cloth, rng, heightToNormal } from './textures.js';
 
 const _m = new THREE.Matrix4();
@@ -23,6 +23,8 @@ const _c = new THREE.Color();
 const _e = new THREE.Euler();
 const _up = new THREE.Vector3(0, 1, 0);
 const _n = new THREE.Vector3();
+/** Altura del suelo de la lavandería: las prendas se apoyan sobre él, nunca lo atraviesan. */
+export const FLOOR_Y = 0.04;
 
 export const TINT = {
   dirty: (c, r) => c.multiplyScalar(0.9 + r * 0.1).lerp(_tmpBrown, 0.04 + r * 0.05), // caricatura: "sucia" pero de colores vivos
@@ -174,14 +176,18 @@ export class GarmentBatch {
     this.mesh.castShadow = castShadow;
     this.mesh.receiveShadow = true;
     this.mesh.frustumCulled = false;
-    this.hi = lib.hi.map((vs) => vs.map((g) => this.mesh.addGeometry(g)));
-    this.lo = lib.lo.map((g) => this.mesh.addGeometry(g));
-    this.folded = this.mesh.addGeometry(lib.folded);
+    this.geos = [];
+    const add = (g) => { const id = this.mesh.addGeometry(g); this.geos[id] = g; return id; };
+    this.hi = lib.hi.map((vs) => vs.map(add));
+    this.lo = lib.lo.map(add);
+    this.folded = add(lib.folded);
     this.max = maxInstances;
     this.free = [];
     this.used = 0;
   }
   geoId(type, variant, lod) { return lod ? this.lo[type] : this.hi[type][variant & 1]; }
+  /** Cuánto baja la prenda geoId bajo su origen con el giro q y la escala s (para apoyarla en el suelo). */
+  sink(geoId, q, s = 1) { return sinkDepth(this.geos[geoId], q, s); }
   alloc(geoId) {
     let id;
     if (this.free.length) { id = this.free.pop(); this.mesh.setGeometryIdAt(id, geoId); this.mesh.setVisibleAt(id, true); }
@@ -223,7 +229,12 @@ export class MoundPile {
     this.group.add(this.batch.mesh);
     this.f = 0; this.targetF = 0; this.appliedF = -1;
     this.count = 0;
-    this.lodTimer = 0;
+    // cada montaña refresca su LOD en un momento distinto: si todas lo hacen a la vez el juego da un tirón
+    this.lodTimer = Math.random() * 0.6;
+    // huecos donde se ha recogido ropa: {x, z (relativos al centro), r, d}
+    this.dents = [];
+    this.dentDirty = false;
+    this.dentAge = 0;
     this.camPos = new THREE.Vector3();
     const rand = rng(seed * 1337 + 11);
     // contorno irregular (lóbulos): ninguna montaña es una cúpula perfecta
@@ -260,6 +271,8 @@ export class MoundPile {
       p.setXYZ(i, _p.x * n * L, Math.pow(Math.max(0, 1 - r * r), 0.85) * n, _p.z * n * L);
     }
     coreGeo.computeVertexNormals();
+    coreGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(p.count * 3).fill(1), 3));
+    this.coreShaded = false;
     this.unitPos = Float32Array.from(p.array);
     this.unitNrm = Float32Array.from(coreGeo.attributes.normal.array);
     this.coreClamped = false;
@@ -268,7 +281,7 @@ export class MoundPile {
     const ru = Math.max(4, Math.round(2 * Math.PI * r / 3)), rv = Math.max(2, Math.round(r * 1.2 / 3));
     const cmap = pt.map.clone(), cnrm = pt.normalMap.clone();
     cmap.repeat.set(ru, rv); cnrm.repeat.set(ru, rv);
-    this.coreMat = new THREE.MeshStandardMaterial({ color: '#cfc6b8', map: cmap, normalMap: cnrm, normalScale: new THREE.Vector2(1.1, 1.1), roughness: 1 });
+    this.coreMat = new THREE.MeshStandardMaterial({ color: '#cfc6b8', map: cmap, normalMap: cnrm, normalScale: new THREE.Vector2(1.1, 1.1), roughness: 1, vertexColors: true });
     this.core = new THREE.Mesh(coreGeo, this.coreMat);
     this.core.castShadow = true;
     this.core.receiveShadow = true;
@@ -299,7 +312,10 @@ export class MoundPile {
     const geo = this.core.geometry, pos = geo.attributes.position, nrm = geo.attributes.normal;
     const sx = R * 0.97, sy = Math.max(0.01, H * 0.94);
     const limited = this._ceilLimited(H);
-    if (!this._touchesWall(R) && !limited) {
+    const dents = this.dents.length > 0;
+    const col = geo.attributes.color;
+    if (!dents && this.coreShaded) { col.array.fill(1); col.needsUpdate = true; this.coreShaded = false; }
+    if (!this._touchesWall(R) && !limited && !dents) {
       if (this.coreClamped) { pos.array.set(this.unitPos); nrm.array.set(this.unitNrm); pos.needsUpdate = nrm.needsUpdate = true; geo.computeBoundingSphere(); this.coreClamped = false; }
       this.core.scale.set(sx, sy, sx);
       return;
@@ -310,9 +326,17 @@ export class MoundPile {
       const x = Math.max(x0, Math.min(x1, u[i] * sx)), z = Math.max(z0, Math.min(z1, u[i + 2] * sx));
       let y = u[i + 1] * sy;
       if (limited && y > this.ceilMin - 0.12) y = Math.min(y, this.ceilAt(this.x + x, this.z + z) - 0.12);
+      if (dents) {
+        // dentro del hueco la ropa queda en sombra: se lee como una cavidad, no como una ladera más
+        const dd = y > 0 ? this.dentAt(x, z) : 0;
+        y -= dd;
+        const k = 1 - Math.min(0.55, dd * 0.45);
+        col.array[i] = col.array[i + 1] = col.array[i + 2] = k;
+      }
       a[i] = x; a[i + 1] = Math.max(0, y); a[i + 2] = z;
     }
     pos.needsUpdate = true;
+    if (dents) { col.needsUpdate = true; this.coreShaded = true; }
     geo.computeVertexNormals();
     // vértices aplastados contra muro/techo forman triángulos de área cero: su normal
     // sería (0,0,0) y el shader daría NaN (el bloom lo extiende y la imagen se va a negro)
@@ -334,8 +358,57 @@ export class MoundPile {
   }
 
   setCount(n) {
-    this.count = Math.max(0, n);
+    n = Math.max(0, n);
+    // la ropa que llega (regalos, camión, lluvia) cae encima y va tapando los huecos
+    if (n > this.count && this.dents.length) {
+      const k = Math.exp(-(n - this.count) / Math.max(200, this.baseCount * 0.004));
+      for (const d of this.dents) d.d *= k;
+      this.dents = this.dents.filter((d) => d.d > 0.02);
+      this.dentDirty = true;
+    }
+    if (n <= 0) this.dents.length = 0;
+    this.count = n;
     this.targetF = this.sizeFactor(this.count);
+  }
+
+  /** Profundidad de los huecos en (lx, lz), coordenadas relativas al centro de la montaña. */
+  dentAt(lx, lz) {
+    let t = 0;
+    for (const d of this.dents) {
+      const dx = lx - d.x, dz = lz - d.z, q = 1 - (dx * dx + dz * dz) / (d.r * d.r);
+      if (q > 0) t += d.d * q * q;
+    }
+    return t;
+  }
+
+  /**
+   * Se ha recogido ropa en (wx, wz): se abre un hueco en la montaña justo ahí. Crece con cada prenda
+   * (se nota al momento, aunque la montaña tenga cientos de miles) y nunca la atraviesa.
+   */
+  dig(wx, wz, n = 1) {
+    if (this.f <= 0.05 || n <= 0) return null;
+    let lx = wx - this.x, lz = wz - this.z;
+    const R = this.radius(), a = Math.atan2(lz, lx), rr = Math.hypot(lx, lz), edge = R * this.lobe(a);
+    // dentro de la ladera (no en el borde, donde no hay nada que quitar)
+    const k = Math.max(0.25 * edge, Math.min(0.7 * edge, rr)) / (rr || 1);
+    lx *= k; lz *= k;
+    let best = null, bd = 1.1 * 1.1;
+    for (const d of this.dents) { const e = (d.x - lx) ** 2 + (d.z - lz) ** 2; if (e < bd) { bd = e; best = d; } }
+    if (!best) {
+      if (this.dents.length >= 8) { // como mucho 8 huecos: el más cercano se agranda
+        best = this.dents.reduce((m, d) => ((d.x - lx) ** 2 + (d.z - lz) ** 2 < (m.x - lx) ** 2 + (m.z - lz) ** 2 ? d : m));
+      } else { best = { x: lx, z: lz, r: 0.9, d: 0 }; this.dents.push(best); }
+    }
+    // el hueco se desplaza un poco hacia donde se está cavando ahora
+    best.x += (lx - best.x) * 0.15; best.z += (lz - best.z) * 0.15;
+    const H = this.peak() * this._unitH(best.x / R, best.z / R);
+    const maxD = Math.min(2.4, H * 0.6);
+    const add = Math.min(0.08, n * 0.0055);
+    if (best.d + add <= maxD) best.d += add;
+    else { best.d = Math.max(best.d, maxD); best.r = Math.min(3.2, best.r + add * 0.8); } // ya muy hondo: se ensancha
+    best.r = Math.max(best.r, Math.min(2.4, 0.9 + best.d * 1.5));
+    this.dentDirty = true;
+    return best;
   }
 
   /** Factor de radio según el ángulo (lóbulos). */
@@ -351,7 +424,8 @@ export class MoundPile {
     const R = this.radius(f) * this.lobe(Math.atan2(dz, dx));
     const d2 = (dx * dx + dz * dz) / (R * R);
     if (d2 >= 1) return 0;
-    const h = this.peak(f) * Math.pow(1 - d2, 0.85);
+    let h = this.peak(f) * Math.pow(1 - d2, 0.85);
+    if (this.dents.length) h = Math.max(0, h - this.dentAt(dx, dz));
     return this.ceilAt && h > this.ceilMin ? Math.min(h, this.ceilAt(wx, wz)) : h;
   }
 
@@ -413,6 +487,12 @@ export class MoundPile {
       // la altura sale de la posición SIN recortar: lo que queda contra el muro
       // está por debajo de la superficie (dentro del núcleo), nunca flotando
       let y = H * s.g + 0.02 + s.lift * lift - (s.rr > 0.98 ? 0.05 : 0);
+      if (this.dents.length) {
+        const dd = this.dentAt(lx, lz);
+        // en el hueco faltan prendas (más cuanto más hondo): se ve que de ahí se ha quitado ropa
+        if (dd > 0.15 && ((s.yaw * 7.31) % 1) < Math.min(0.8, dd * 0.7)) { if (s.id >= 0) { this.batch.release(s.id); s.id = -1; s.lod = -1; } continue; }
+        y -= dd;
+      }
       if (lim && y > this.ceilMin) {
         const c = this.ceilAt(this.x + lx, this.z + lz);
         // recortada (techo, lámpara o rampa junto a una lavadora/pasillo): la prenda se
@@ -426,9 +506,12 @@ export class MoundPile {
       const geo = this.batch.geoId(s.type, s.variant, lod);
       if (s.id < 0) { s.id = this.batch.alloc(geo); s.lod = lod; if (s.id < 0) continue; this.batch.set(s.id, null, null, s.color); }
       else if (s.lod !== lod) { mesh.setGeometryIdAt(s.id, geo); s.lod = lod; }
+      s.wx = lx; s.wz = lz;
       _n.set(-s.gu * slope, 1, -s.gv * slope).normalize();
       _q.setFromUnitVectors(_up, _n).multiply(s.q2);
       const sc = s.sc * scF;
+      // al pie de la montaña la prenda se apoya en el suelo: nunca medio enterrada en el piso
+      if (y < 0.8) y = Math.max(y, FLOOR_Y + this.batch.sink(geo, _q, sc));
       _s.set(sc, sc, sc);
       _p.set(lx, y, lz);
       _m.compose(_p, _q, _s);
@@ -436,6 +519,19 @@ export class MoundPile {
     }
     this.appliedF = f;
     this.applyAge = 0;
+    this.dentDirty = false;
+    this.dentAge = 0;
+  }
+
+  /** Sólo cambia el detalle (LOD) de las prendas según la cámara: sin recolocar nada. */
+  _relod(camPos) {
+    const mesh = this.batch.mesh, cx = camPos.x - this.x, cz = camPos.z - this.z;
+    for (const s of this.byOrder) {
+      if (s.id < 0 || s.wx === undefined) continue;
+      const dx = s.wx - cx, dz = s.wz - cz;
+      const lod = dx * dx + dz * dz > 484 ? 1 : 0;
+      if (lod !== s.lod) { mesh.setGeometryIdAt(s.id, this.batch.geoId(s.type, s.variant, lod)); s.lod = lod; }
+    }
   }
 
   update(dt, camPos) {
@@ -445,13 +541,18 @@ export class MoundPile {
     if (Math.abs(this.f - this.targetF) < 1e-4) this.f = this.targetF;
     this.lodTimer -= dt;
     this.applyAge = (this.applyAge || 0) + dt;
+    this.dentAge += dt;
     const df = Math.abs(this.f - this.appliedF);
-    // mientras crece sin parar (avalancha) se reaplica como mucho ~16 veces/s
-    const changed = (df > 0.0015 && (this.applyAge > 0.06 || df > 0.05 || this.f === this.targetF)) || this.lodTimer <= 0;
+    // mientras crece sin parar (avalancha) se reaplica como mucho ~16 veces/s; los huecos, ~12 veces/s
+    const changed = this.appliedF < 0 || (df > 0.0015 && (this.applyAge > 0.06 || df > 0.05 || this.f === this.targetF)) || (this.dentDirty && this.dentAge > 0.08);
     if (changed) {
       this.lodTimer = 0.6;
       if (camPos) this.camPos.copy(camPos);
       this._apply(this.camPos);
+    } else if (this.lodTimer <= 0) {
+      // LOD: sólo si la cámara se ha movido, y cambiando la geometría de las prendas que lo necesiten
+      this.lodTimer = 0.5 + Math.random() * 0.2;
+      if (camPos && camPos.distanceToSquared(this.camPos) > 2.25) { this.camPos.copy(camPos); this._relod(this.camPos); }
     }
   }
 
@@ -492,7 +593,7 @@ export class ClothPhysics {
     const id = this.batch.alloc(geo);
     if (id < 0) return null;
     const b = {
-      id, type: o.type, variant: o.variant ?? 0,
+      id, geo, type: o.type, variant: o.variant ?? 0,
       p: new THREE.Vector3(o.x, o.y, o.z), v: new THREE.Vector3(o.vx || 0, o.vy || 0, o.vz || 0),
       q: new THREE.Quaternion().setFromEuler(_e.set(Math.random() * 6, Math.random() * 6, Math.random() * 6)),
       w: new THREE.Vector3((Math.random() - 0.5) * 8, (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 8),
@@ -510,7 +611,8 @@ export class ClothPhysics {
     if (!b) return;
     if (b.target) { this.batch.release(b.id); return; }
     const g = this.heightAt(b.p.x, b.p.z);
-    const loose = { id: b.id, x: b.p.x, z: b.p.z, off: Math.max(0, b.p.y - g.h), q: b.q.clone(), scale: b.scale, age: 0, life: 45 + Math.random() * 30, onMound: g.onMound, chk: Math.random() * 0.4, fade: -1 };
+    // low: cuánto baja la prenda bajo su origen tal como quedó: así reposa ENCIMA del suelo o de la montaña
+    const loose = { id: b.id, x: b.p.x, z: b.p.z, off: Math.max(0, b.p.y - g.h), low: this.batch.sink(b.geo, b.q, b.scale), q: b.q.clone(), scale: b.scale, age: 0, life: 45 + Math.random() * 30, onMound: g.onMound, chk: Math.random() * 0.4, fade: -1 };
     this.loose.push(loose);
     if (this.loose.length > this.maxLoose) { const old = this.loose.shift(); this.batch.release(old.id); }
     if (this.onSettle) this.onSettle(b);
@@ -560,7 +662,8 @@ export class ClothPhysics {
           if (b.p.y > B.maxY) { b.p.y = B.maxY; b.v.y = -Math.abs(b.v.y) * 0.2; }
         }
         const g = this.heightAt(b.p.x, b.p.z);
-        const floor = g.h + 0.04;
+        // se apoya por su punto más bajo (con el giro que lleve): la tela nunca atraviesa el suelo
+        const floor = g.h + 0.02 + (b.p.y < g.h + 1.5 ? this.batch.sink(b.geo, b.q, b.scale) : 0);
         if (b.p.y < floor) {
           b.p.y = floor;
           if (b.v.y < 0) b.v.y = -b.v.y * b.bounce * (Math.random() * 0.5 + 0.5);
@@ -601,9 +704,10 @@ export class ClothPhysics {
       if (l.age > l.life || quick >= 1) { this.batch.release(l.id); this.loose.splice(i, 1); continue; }
       if (l.fade < 0 && (i + Math.floor(l.age * 4)) % 3 !== 0 && l.age > 1) continue; // refresco escalonado
       const g = this.heightAt(l.x, l.z);
-      const sink = Math.max(0, (l.age - (l.life - 6)) / 6, quick);
-      _s.setScalar(l.scale * (1 - sink * 0.7));
-      _p.set(l.x, g.h + Math.min(l.off, 0.3) * (1 - sink) + 0.03 - sink * 0.15, l.z);
+      // al desaparecer se encoge en su sitio (antes se hundía en el piso, como si el suelo se la tragara)
+      const fade = Math.max(0, (l.age - (l.life - 2)) / 2, quick);
+      _s.setScalar(l.scale * Math.max(0.001, 1 - fade));
+      _p.set(l.x, g.h + Math.max(Math.min(l.off, 0.3), l.low + 0.02) * Math.max(0.001, 1 - fade), l.z);
       _m.compose(_p, l.q, _s);
       this.mesh.setMatrixAt(l.id, _m);
     }
@@ -810,10 +914,12 @@ export class HeapField {
       const geo = this.batch.geoId(it.type, it.variant, 0);
       if (it.id < 0) { it.id = this.batch.alloc(geo); if (it.id < 0) return; this.batch.set(it.id, null, null, it.color); }
       const wx = h.x + it.u * R, wz = h.z + it.v * R;
-      const y = this.heightAt(h, wx, wz) * (0.55 + it.lift * 0.4) + 0.02;
       _e.set(it.tilt, it.yaw, it.roll);
       _q.setFromEuler(_e);
-      _s.setScalar(it.sc * (h.scale || 1));
+      const sc = it.sc * (h.scale || 1);
+      // en el borde del montón la prenda queda apoyada en el suelo (nunca medio enterrada en el piso)
+      const y = Math.max(this.heightAt(h, wx, wz) * (0.55 + it.lift * 0.4) + 0.02, FLOOR_Y + this.batch.sink(geo, _q, sc));
+      _s.setScalar(sc);
       _p.set(wx, y, wz);
       _m.compose(_p, _q, _s);
       this.batch.mesh.setMatrixAt(it.id, _m);

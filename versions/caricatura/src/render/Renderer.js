@@ -64,7 +64,18 @@ export class Renderer {
     r.toneMappingExposure = 1.05;
     r.shadowMap.enabled = this.q.shadows;
     r.shadowMap.type = THREE.PCFShadowMap;
-    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.q.pixelRatio));
+    // las sombras se recalculan cada 2 fotogramas (3 si el equipo va justo): casi todo lo que las proyecta
+    // está quieto y es la pasada más cara de la escena
+    r.shadowMap.autoUpdate = false;
+    r.shadowMap.needsUpdate = true;
+    this.shadowEvery = 2;
+    this.frameN = 0;
+    // resolución adaptable: si el equipo no llega a ~48 FPS se baja un poco (nunca de 0,8×) para que el
+    // juego vaya fluido en el directo (con OBS / TikTok LIVE Studio abiertos a la vez)
+    this.baseRatio = Math.min(window.devicePixelRatio || 1, this.q.pixelRatio);
+    this.scale = 1;
+    this.adaptAcc = 0; this.adaptN = 0; this.adaptHold = 6; this.goodWindows = 0; this.downgraded = false;
+    r.setPixelRatio(this.baseRatio);
     container.appendChild(r.domElement);
     r.domElement.id = 'game-canvas';
 
@@ -170,9 +181,44 @@ export class Renderer {
     for (const f of this.onResize) f(w, h, this.height);
   }
 
+  /** Espera unos segundos antes de juzgar el rendimiento (carga de nivel, compilación de materiales). */
+  holdAdapt(sec = 5) { this.adaptHold = Math.max(this.adaptHold, sec); this.adaptAcc = 0; this.adaptN = 0; }
+
+  /** Mide el tiempo por fotograma y ajusta la calidad para mantener el juego fluido. */
+  adapt(dt) {
+    if (document.hidden) return;
+    if (this.adaptHold > 0) { this.adaptHold -= dt; return; }
+    this.adaptAcc += dt; this.adaptN++;
+    if (this.adaptAcc < 2.5) return;
+    const ms = (this.adaptAcc / this.adaptN) * 1000;
+    this.adaptAcc = 0; this.adaptN = 0;
+    this.lastMs = ms;
+    if (ms > 21) { // por debajo de ~48 FPS: se quita primero lo más caro y menos visible
+      this.goodWindows = 0;
+      this.downgraded = true;
+      if (this.ao?.enabled) { this.ao.enabled = false; return; }
+      if (this.shadowEvery < 3) { this.shadowEvery = 3; return; }
+      if (this.scale > 0.8) { this.scale = Math.max(0.8, +(this.scale - 0.1).toFixed(2)); this._applyScale(); }
+    } else if (this.scale < 1 && ms < (this.downgraded ? 12 : 16.9) && ++this.goodWindows >= 4) {
+      this.goodWindows = 0;
+      this.scale = Math.min(1, +(this.scale + 0.1).toFixed(2));
+      this._applyScale();
+    }
+  }
+
+  _applyScale() {
+    this.renderer.setPixelRatio(this.baseRatio * this.scale);
+    this.resize();
+    this.holdAdapt(3);
+  }
+
   render() {
+    if (this.renderer.shadowMap.enabled && ++this.frameN % this.shadowEvery === 0) this.renderer.shadowMap.needsUpdate = true;
     this.composer.render();
   }
+
+  /** Hay que recalcular las sombras ya (algo grande apareció o se movió de golpe). */
+  refreshShadows() { this.renderer.shadowMap.needsUpdate = true; }
 
   get info() { return this.renderer.info; }
 }

@@ -156,7 +156,15 @@ export class Interaction {
     if (n <= 0) return;
     const got = this.sim.pickFromPile(p.id, this.slot, n);
     if (!got) return;
-    this._pickedFx(got, () => this.world.piles.surfacePoint(p, _v, this.player.pos), p);
+    // la montaña pierde ropa por donde cavas: se abre un hueco y de ahí salen las prendas hacia las manos
+    const hole = this.world.piles.dig(p, this.player.pos, got, this._hole || (this._hole = new THREE.Vector3()));
+    const piles = this.world.piles;
+    this._pickedFx(got, () => {
+      if (!hole) return piles.surfacePoint(p, _v, this.player.pos);
+      _v.set(hole.x + (Math.random() - 0.5) * 0.8, 0, hole.z + (Math.random() - 0.5) * 0.8);
+      _v.y = piles.heightAt(_v.x, _v.z) + 0.1;
+      return _v;
+    }, p);
   }
 
   _pickFloor(dt) {

@@ -137,7 +137,42 @@ function garmentGeo(typeId, scale, variant, detail) {
   for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 2.2, uv.getY(i) * 2.2);
   geo.computeBoundingSphere();
   geo.computeBoundingBox();
+  geo.userData.support = supportPoints(geo);
   return geo;
+}
+
+/**
+ * Puntos de apoyo de una prenda: los vértices más bajos y los más alejados del centro (bordes caídos,
+ * puntas de mangas y perneras), más una muestra repartida. Con ellos se calcula en microsegundos cuánto
+ * baja la prenda bajo su origen con cualquier giro, para apoyarla SOBRE el suelo y no dentro de él.
+ */
+function supportPoints(geo) {
+  const p = geo.attributes.position, n = p.count;
+  const idx = new Set();
+  const by = (f, k) => [...Array(n).keys()].sort((a, b) => f(a) - f(b)).slice(0, k).forEach((i) => idx.add(i));
+  by((i) => p.getY(i), 10);
+  by((i) => -Math.hypot(p.getX(i), p.getZ(i)), 12);
+  by((i) => p.getX(i), 3); by((i) => -p.getX(i), 3); by((i) => p.getZ(i), 3); by((i) => -p.getZ(i), 3);
+  for (let i = 0; i < n; i += Math.max(1, Math.floor(n / 16))) idx.add(i);
+  const out = new Float32Array(idx.size * 3);
+  let k = 0;
+  for (const i of idx) { out[k++] = p.getX(i); out[k++] = p.getY(i); out[k++] = p.getZ(i); }
+  return out;
+}
+
+/** Cuánto baja (en metros, ≥ 0) la prenda por debajo de su origen con el giro q y la escala s. */
+export function sinkDepth(geo, q, s = 1) {
+  const a = geo.userData.support;
+  if (!a) return 0;
+  // y de q·v sin construir vectores: fila Y de la matriz de rotación
+  const { x, y, z, w } = q;
+  const r0 = 2 * (x * y + w * z), r1 = 1 - 2 * (x * x + z * z), r2 = 2 * (y * z - w * x);
+  let min = 0;
+  for (let i = 0; i < a.length; i += 3) {
+    const v = r0 * a[i] + r1 * a[i + 1] + r2 * a[i + 2];
+    if (v < min) min = v;
+  }
+  return -min * s;
 }
 
 function foldedGeo() {
@@ -156,6 +191,8 @@ function foldedGeo() {
   const col = new Float32Array(p.count * 3);
   for (let i = 0; i < p.count; i++) { const k = p.getY(i) > 0 ? 1 : 0.7; col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = k; }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.computeBoundingBox();
+  g.userData.support = supportPoints(g);
   return g;
 }
 

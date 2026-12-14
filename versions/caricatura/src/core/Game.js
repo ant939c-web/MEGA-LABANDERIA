@@ -106,6 +106,8 @@ export class Game {
   // ------------------------------------------------------------ niveles
   loadLevel(index) {
     const level = getLevel(index);
+    this.renderer.holdAdapt(6); // la carga y la compilación de materiales no cuentan como «equipo lento»
+    this.renderer.refreshShadows();
     if (this.world) {
       this.save();
       this.director.clear();
@@ -477,6 +479,13 @@ export class Game {
   _onSim(type, d) {
     const ui = this.ui, audio = this.audio;
     switch (type) {
+      case 'pick': {
+        // un robot recoge de una montaña: se le abre un hueco por su lado (lo del jugador lo hace Interaction)
+        if (!d.pile || !this.world) break;
+        const r = d.to?.t === 'robot' ? this.sim.robots.find((x) => x.id === d.to.i) : null;
+        if (r) this.world.piles.dig(d.pile, { x: r.x, z: r.z }, d.n);
+        break;
+      }
       case 'objective':
         audio.play('objective');
         ui.toast(`🎯 Objetivo cumplido: ${d.text.replace('{t}', fmt(d.target))} · +${fmt(d.reward)} 💰`, 'ok', 4500);
@@ -728,6 +737,7 @@ export class Game {
       if (this._qualityChanged) { this._qualityChanged = false; ui.toast('La calidad gráfica se aplicará al recargar la página (F5)', 'warn', 5000); }
     }
 
+    this.renderer.adapt(dt);
     this.renderer.render();
     inp.endFrame();
   }

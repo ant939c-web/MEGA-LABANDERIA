@@ -8,7 +8,7 @@
 //  2. Prendas 3D sueltas encima (BatchedMesh, LOD por distancia a la cámara)
 //     para que de cerca tenga relieve real: nunca una prenda por objeto.
 import * as THREE from 'three';
-import { GarmentBatch, garmentColor, patchTexture } from '../render/GarmentField.js';
+import { GarmentBatch, garmentColor, patchTexture, FLOOR_Y } from '../render/GarmentField.js';
 import { Noise, rng } from '../render/textures.js';
 import { buildMixTable, pickFromMix } from '../sim/garments.js';
 import { FLOOR_FULL } from '../sim/levels.js';
@@ -149,7 +149,8 @@ export class FloorCover {
       items.push({
         type, variant: rand() < 0.5 ? 0 : 1, r: rand(), id: -1,
         x: cx + (rand() - 0.5) * F.C * 1.05, z: cz + (rand() - 0.5) * F.C * 1.05,
-        yaw: rand() * Math.PI * 2, tx: (rand() - 0.5) * 0.35, tz: (rand() - 0.5) * 0.35,
+        // casi planas (tela tirada en el suelo): un giro leve, y se apoyan por su punto más bajo
+        yaw: rand() * Math.PI * 2, tx: (rand() - 0.5) * 0.12, tz: (rand() - 0.5) * 0.12,
         s: 0.7 + rand() * 0.35, lift: rand(),
       });
     }
@@ -176,8 +177,9 @@ export class FloorCover {
         let fresh = false;
         if (it.id < 0) { it.id = b.alloc(geo); fresh = true; if (it.id < 0) continue; }
         if (fresh || relayout) {
-          _p.set(it.x, 0.06 + k * 0.012 + h * (0.4 + it.lift * 0.6), it.z);
           _e.set(it.tx, it.yaw, it.tz); _q.setFromEuler(_e);
+          // el punto más bajo de la prenda toca el suelo: ni flota ni se hunde en el piso
+          _p.set(it.x, FLOOR_Y + b.sink(geo, _q, it.s) + k * 0.006 + h * (0.4 + it.lift * 0.6), it.z);
           _s.setScalar(it.s);
           _m.compose(_p, _q, _s);
           b.set(it.id, geo, _m, garmentColor(it.type, 'dirty', it.r, _c, this.palette));

@@ -147,7 +147,8 @@ export class UI {
     if (game.settings.showPerf) {
       this.el.perf.classList.remove('hidden');
       const i = game.renderer.info;
-      this.el.perf.textContent = `FPS ${game.fps.toFixed(0)} · draw ${i.render.calls} · tris ${(i.render.triangles / 1e3).toFixed(0)}k · física ${game.world.physics.activeCount}/${game.world.physics.loose.length} · partículas ${game.fx.count} · robots ${sim.robots.length} · eventos ${game.router.stats.events} (dup ${game.router.stats.duplicates}) · ${game.memInfo()}`;
+      const R = game.renderer;
+      this.el.perf.textContent = `FPS ${game.fps.toFixed(0)} · resolución ${Math.round(R.scale * 100)}%${R.ao && !R.ao.enabled ? ' · AO auto-off' : ''} · draw ${i.render.calls} · tris ${(i.render.triangles / 1e3).toFixed(0)}k · física ${game.world.physics.activeCount}/${game.world.physics.loose.length} · partículas ${game.fx.count} · robots ${sim.robots.length} · eventos ${game.router.stats.events} (dup ${game.router.stats.duplicates}) · ${game.memInfo()}`;
     } else this.el.perf.classList.add('hidden');
   }
 

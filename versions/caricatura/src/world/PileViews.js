@@ -174,6 +174,21 @@ export class PileViews {
 
   view(id) { return this.views.get(id); }
 
+  /**
+   * Se han recogido n prendas del montón p desde `from` ({x, z}): en una montaña se abre un hueco por ese
+   * lado, que crece mientras se sigue cavando. Devuelve el punto del hueco (para que salgan de ahí las
+   * prendas que vuelan a las manos) o null.
+   */
+  dig(p, from, n, out = new THREE.Vector3()) {
+    const v = this.views.get(p.id);
+    if (v?.type !== 'mound') return null;
+    const d = v.mound.dig(from.x, from.z, n);
+    if (!d) return null;
+    const a = Math.random() * Math.PI * 2, rr = Math.random() * d.r * 0.45;
+    const x = p.x + d.x + Math.cos(a) * rr, z = p.z + d.z + Math.sin(a) * rr;
+    return out.set(x, this.heightAt(x, z) + 0.1, z);
+  }
+
   /** Punto de la superficie de un montón (para efectos). */
   surfacePoint(p, out = new THREE.Vector3(), towards = null) {
     const v = this.views.get(p.id);
