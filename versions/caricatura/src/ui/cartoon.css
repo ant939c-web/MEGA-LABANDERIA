@@ -151,3 +151,11 @@ input[type=checkbox] { width: 20px; height: 20px; }
 
 /* Modo JINT.live: la conexión y los regalos se configuran en jint.live, no dentro del juego */
 body.jint #tLive, body.jint #pLive, body.jint [data-tab="gifts"], body.jint [data-tab="other"] { display: none !important; }
+
+/* Modo prueba de www.jint.live: botón 🎁 con cada acción */
+#jintTest{position:fixed;right:14px;bottom:14px;z-index:60;display:flex;flex-direction:column-reverse;align-items:flex-end;gap:8px;font-family:inherit}
+#jintTest .jt-open{width:54px;height:54px;border-radius:50%;border:3px solid #1b1030;background:#ffd23f;font-size:26px;cursor:pointer;box-shadow:0 4px 0 #1b1030}
+#jintTest .jt-list{display:flex;flex-direction:column;gap:4px;max-height:70vh;overflow:auto;background:rgba(27,16,48,.92);padding:8px;border-radius:14px;border:3px solid #1b1030}
+#jintTest .jt-list.hidden{display:none}
+#jintTest .jt-list button{border:0;border-radius:8px;padding:7px 12px;text-align:left;font:700 13px/1.2 inherit;background:#fff;color:#1b1030;cursor:pointer}
+#jintTest .jt-list button:hover{background:#25f4ee}

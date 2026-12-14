@@ -7,6 +7,12 @@
 // con las acciones de src/live/Jint.js (así los ids de JINT y del juego no se desincronizan).
 // Sin --publicar queda como «Próximamente»: sólo el administrador de JINT.live puede jugarlo.
 // La portada (portada.jpg) se conserva si ya existe.
+//
+//   npm run build:jint -- <ruta a JINT.live>/jint-servidor --servidor [--portada <imagen.jpg>]
+//
+// Para www.jint.live (servidor «jint-servidor»): deja el juego en jint-servidor/juegos-web/mega-lavanderia con el
+// SDK (<script src="/sdk/jint.js">) en el <head> y, con --portada, la copia en public/portadas/mega-lavanderia.jpg.
+// La ficha del juego y sus acciones están en lib/juegos-oficiales.js y lib/acciones-juegos.js de ese servidor.
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,11 +21,24 @@ import { JINT_RULES } from '../src/live/Jint.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
-const dest = args.find((a) => !a.startsWith('--'));
+const dest = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--portada');
 if (!dest) { console.error('Uso: npm run build:jint -- <ruta>/oficiales/mega-lavanderia [--publicar]'); process.exit(1); }
 const out = path.resolve(dest);
 
 execSync('npm run build', { cwd: root, stdio: 'inherit' });
+
+if (args.includes('--servidor')) {
+  const juegoDir = path.join(out, 'juegos-web', 'mega-lavanderia');
+  fs.rmSync(juegoDir, { recursive: true, force: true });
+  fs.cpSync(path.join(root, 'dist'), juegoDir, { recursive: true });
+  fs.rmSync(path.join(juegoDir, 'config'), { recursive: true, force: true });
+  const html = path.join(juegoDir, 'index.html');
+  fs.writeFileSync(html, fs.readFileSync(html, 'utf8').replace('<head>', '<head>\n  <script src="/sdk/jint.js"></script>'));
+  const portada = args[args.indexOf('--portada') + 1];
+  if (args.includes('--portada') && portada) fs.copyFileSync(path.resolve(portada), path.join(out, 'public', 'portadas', 'mega-lavanderia.jpg'));
+  console.log('Listo: ' + juegoDir);
+  process.exit(0);
+}
 fs.rmSync(path.join(out, 'archivos'), { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
 fs.cpSync(path.join(root, 'dist'), path.join(out, 'archivos'), { recursive: true });

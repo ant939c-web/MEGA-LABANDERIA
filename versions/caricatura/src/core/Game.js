@@ -81,8 +81,8 @@ export class Game {
     this.applySettings();
     this.loadLevel(Math.min(this.profile.data.lastLevel || 0, LEVELS.length - 1));
     if (this.jint) {
-      startJint(this);
       this.ui.setLive({ socket: 'jint', tiktok: false, username: '' });
+      startJint(this); // en www.jint.live el SDK ya está cargado y avisa del estado al momento
     } else {
       this._fetchGiftConfig();
       if (this.settings.autoConnect) this.connectLive(false);
