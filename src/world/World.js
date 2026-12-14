@@ -89,6 +89,8 @@ export class World {
       maxBodies: this.q.physics, maxLoose: this.q.loose,
       bounds: { minX: -W / 2 + 0.3, maxX: W / 2 - 0.3, minZ: -D / 2 + 0.3, maxZ: D / 2 - 0.3, maxY: H - 0.3, openNorth: (x) => this.doorOpen > 0.5 && Math.abs(x - level.dockX) < DOOR_W / 2 },
       heightAt: (x, z) => this._physHeight(x, z),
+      backed: (x, z) => !this.colliders.some((c) => c.maxY > 0.45 && x > c.minX && x < c.maxX && z > c.minZ && z < c.maxZ)
+        && (this.piles.heightAt(x, z) > 0.05 || this.sim.floorNear(x, z, 0.9) > 0),
     });
     this.group.add(this.physics.mesh);
     // máquinas, cinta y transporte

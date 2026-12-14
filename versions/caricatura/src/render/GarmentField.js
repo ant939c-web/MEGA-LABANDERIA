@@ -464,7 +464,7 @@ export class MoundPile {
  * montaña), revolotea como tela y al dormirse se asienta como prenda suelta.
  */
 export class ClothPhysics {
-  constructor({ maxBodies = 900, maxLoose = 1800, bounds, heightAt }) {
+  constructor({ maxBodies = 900, maxLoose = 1800, bounds, heightAt, backed = null }) {
     this.batch = new GarmentBatch(maxBodies + maxLoose, { castShadow: false, name: 'physics' });
     this.mesh = this.batch.mesh;
     this.bodies = [];
@@ -473,6 +473,9 @@ export class ClothPhysics {
     this.maxLoose = maxLoose;
     this.bounds = bounds; // {minX,maxX,minZ,maxZ,maxY}
     this.heightAt = heightAt; // (x,z) => {h, onMound}
+    // (x,z) => ¿hay ropa REAL aquí (suelo o montón)? Una prenda suelta decorativa sin
+    // ropa debajo se desvanece enseguida: nunca queda ropa a la vista que no se pueda recoger
+    this.backed = backed;
     this.onSettle = null;
     this.onArrive = null;
     this.gravity = 9.8;
@@ -507,7 +510,7 @@ export class ClothPhysics {
     if (!b) return;
     if (b.target) { this.batch.release(b.id); return; }
     const g = this.heightAt(b.p.x, b.p.z);
-    const loose = { id: b.id, x: b.p.x, z: b.p.z, off: Math.max(0, b.p.y - g.h), q: b.q.clone(), scale: b.scale, age: 0, life: 45 + Math.random() * 30, onMound: g.onMound };
+    const loose = { id: b.id, x: b.p.x, z: b.p.z, off: Math.max(0, b.p.y - g.h), q: b.q.clone(), scale: b.scale, age: 0, life: 45 + Math.random() * 30, onMound: g.onMound, chk: Math.random() * 0.4, fade: -1 };
     this.loose.push(loose);
     if (this.loose.length > this.maxLoose) { const old = this.loose.shift(); this.batch.release(old.id); }
     if (this.onSettle) this.onSettle(b);
@@ -592,10 +595,13 @@ export class ClothPhysics {
     for (let i = this.loose.length - 1; i >= 0; i--) {
       const l = this.loose[i];
       l.age += dt;
-      if (l.age > l.life) { this.batch.release(l.id); this.loose.splice(i, 1); continue; }
-      if ((i + Math.floor(l.age * 4)) % 3 !== 0 && l.age > 1) continue; // refresco escalonado
+      // sin ropa real debajo (recogida, bajo una máquina, fuera del edificio): fundido rápido
+      if (this.backed && l.fade < 0 && (l.chk -= dt) <= 0) { l.chk = 0.4; if (!this.backed(l.x, l.z)) l.fade = l.age; }
+      const quick = l.fade >= 0 ? (l.age - l.fade) / 0.7 : 0;
+      if (l.age > l.life || quick >= 1) { this.batch.release(l.id); this.loose.splice(i, 1); continue; }
+      if (l.fade < 0 && (i + Math.floor(l.age * 4)) % 3 !== 0 && l.age > 1) continue; // refresco escalonado
       const g = this.heightAt(l.x, l.z);
-      const sink = Math.max(0, (l.age - (l.life - 6)) / 6);
+      const sink = Math.max(0, (l.age - (l.life - 6)) / 6, quick);
       _s.setScalar(l.scale * (1 - sink * 0.7));
       _p.set(l.x, g.h + Math.min(l.off, 0.3) * (1 - sink) + 0.03 - sink * 0.15, l.z);
       _m.compose(_p, l.q, _s);
