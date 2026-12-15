@@ -1,5 +1,6 @@
 // Interacción del jugador: recoger ropa (montañas, montones, cinta) y meterla
-// en las lavadoras. Mantener E/clic = acción continua. F = aparcar/coger el
+// en las lavadoras. La ropa por donde pasa el jugador se recoge sola;
+// mantener E/clic = acción continua (meter en la lavadora, recoger a distancia). F = aparcar/coger el
 // transporte. Q = soltar la carga en el suelo.
 import * as THREE from 'three';
 import { fmt } from '../world/StatusBoard.js';
@@ -204,7 +205,7 @@ export class Interaction {
       }
     }
     if (--this.sfxT <= 0) { this.audio.play('pickup', { gain: 0.8 }); this.sfxT = 8; }
-    if (!this.hands.action) this.hands.play('grab', 0.35);
+    if (!this.hands.action && !this.sim.usingCarrier) this.hands.play('grab', 0.35); // con el carrito las manos siguen en el asa
     this.ui.floatText(`+${fmt(got)}`, '#ffd23f', true);
   }
 
@@ -251,9 +252,50 @@ export class Interaction {
     const pressing = !this.player.frozen && (inp.down('KeyE') || inp.down('Mouse0'));
     let progress = 0;
     if (act && act.label && pressing) { act.tick(dt); progress = -1; }
-    else { this.acc = 0; this.fxAcc = 0; }
+    else if (!this.player.frozen && this._autoPick(dt)) {
+      // recogida automática: no hace falta pulsar nada
+      const L = this.load;
+      this.action = { info: `🧺 Recogiendo sola… ${fmt(L.count)} / ${fmt(L.cap)}${L.space <= 0 ? ' · ¡lleno! llévala a una lavadora' : ''}` };
+    } else { this.acc = 0; this.fxAcc = 0; }
     this.hands.setCarry('dirty', sim.usingCarrier ? 0 : sim.hands.count, sim.armCap);
-    return { target: this.target, action: act, progress };
+    return { target: this.target, action: this.action, progress };
+  }
+
+  /**
+   * Recogida automática: la ropa que hay por donde pasa el jugador (suelo bajo el
+   * carrito, montaña o montón que toca, cinta a su lado) entra sola en la carga.
+   * Devuelve true si este fotograma recogió algo.
+   */
+  _autoPick(dt) {
+    const sim = this.sim, L = this.load;
+    if (L.space <= 0) return false;
+    const p = this.player, f = p.forward(_w);
+    // punto de recogida: la boca del carrito (o justo delante de los pies)
+    const off = sim.usingCarrier ? CARRIER_OFFSET[sim.carrier.tier] || 1.2 : 0.8;
+    const cx = p.x + f.x * off, cz = p.z + f.z * off;
+    // 1) montaña o montón que toca el jugador o su carrito
+    let best = null, bd = Infinity;
+    for (const pl of sim.piles) {
+      if (pl.count <= 0) continue;
+      const r = sim.pileRadius(pl);
+      const d = Math.min(Math.hypot(cx - pl.x, cz - pl.z), Math.hypot(p.x - pl.x, p.z - pl.z)) - r;
+      if (d < 0.9 && d < bd) { bd = d; best = pl; }
+    }
+    if (best) { const before = L.count; this._pickPile(best, dt); return L.count > before || this.acc > 0; }
+    // 2) cinta transportadora pegada al jugador
+    const bn = beltNearest(sim.beltGeo, p.x, p.z);
+    if (bn.d < sim.beltGeo.width / 2 + 1.0 && sim.beltAvailableNear(p.x, p.z, 2.6) > 0) { this._pickBelt(dt); return true; }
+    // 3) ropa regada por el suelo bajo el carrito
+    const R = sim.usingCarrier ? FLOOR_R + 0.4 : FLOOR_R;
+    if (sim.floorNear(cx, cz, R) > 0) {
+      const n = this._amount(dt, 1.1);
+      if (n > 0) {
+        const got = sim.pickFromFloor(cx, cz, R, this.slot, n);
+        if (got) this._pickedFx(got, () => _v.set(cx + (Math.random() - 0.5) * 1.6, 0.15, cz + (Math.random() - 0.5) * 1.6), null);
+      }
+      return true;
+    }
+    return false;
   }
 
   _toggleCarrier() {

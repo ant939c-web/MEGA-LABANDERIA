@@ -55,7 +55,7 @@ export class UI {
         <div id="feed" class="glass"></div>
         <div id="crosshair"></div>
         <div id="prompt" class="glass hidden"></div>
-        <div id="hint">WASD moverse · Shift correr · Espacio saltar · mantén E recoger / meter en lavadora · F aparcar transporte · Q soltar · B tienda · Tab estadísticas · F2 simulador · Esc pausa</div>
+        <div id="hint">WASD moverse · Shift correr · Espacio saltar · la ropa se recoge sola al pasar · mantén E meter en lavadora · F aparcar transporte · Q soltar · B tienda · Tab estadísticas · F2 simulador · Esc pausa</div>
         <div id="carry" class="glass hidden"></div>
         <div id="floats"></div>
         <div id="toasts"></div>
@@ -387,7 +387,7 @@ export class UI {
   showHelp() {
     this._modal(`<h2>❓ Cómo jugar</h2>
       <div class="grid g2">
-        <div class="card"><h3>Tu único trabajo</h3><p><b>Recoge ropa sucia y llévala a las lavadoras.</b> Hay <b>1.000.000 de prendas</b> repartidas por toda la lavandería: montañas gigantes en las esquinas, montones junto a las paredes, ropa por los pasillos y bajo las máquinas.<br>• Mantén <b>E</b> (o clic) sobre un montón para recoger: la montaña baja de verdad.<br>• Mantén <b>E</b> en una <b>lavadora</b> para meter la ropa: cuenta al instante como lavada y la lavadora <b>arranca sola</b>.</p></div>
+        <div class="card"><h3>Tu único trabajo</h3><p><b>Recoge ropa sucia y llévala a las lavadoras.</b> Hay <b>1.000.000 de prendas</b> repartidas por toda la lavandería: montañas gigantes en las esquinas, montones junto a las paredes, ropa por los pasillos y bajo las máquinas.<br>• <b>La ropa se recoge sola</b>: pasa con el carrito por encima de la ropa del suelo o pégate a una montaña y se va metiendo en el carrito (la montaña baja de verdad).<br>• Mantén <b>E</b> en una <b>lavadora</b> para meter la ropa: cuenta al instante como lavada y la lavadora <b>arranca sola</b>.</p></div>
         <div class="card"><h3>Transporte</h3><p>Empiezas con un <b>🛒 carrito de mano</b>: la ropa que recoges va directa al carrito. En la tienda (<b>B</b>) desbloqueas: 🧺 carrito industrial → 🗑️ contenedor gigante → 🚜 vehículo de carga.<br><b>F</b> aparca / coge el transporte · <b>Q</b> suelta la carga en el suelo.</p></div>
         <div class="card"><h3>Cinta infinita y espuma</h3><p>Algunos regalos echan ropa en la <b>cinta transportadora</b>: avanza, se acumula al final y, si se llena, ¡se desborda! Puedes coger ropa directamente de la cinta.<br>La <b>explosión de espuma</b> revienta una lavadora (queda fuera de servicio un rato), escupe ropa empapada y el suelo resbala unos segundos.</p></div>
         <div class="card"><h3>Seguidores y clasificaciones</h3><p>Los regalos pueden <b>añadir trabajo</b> (montañas nuevas, cinta, 🚛 camión de calzoncillos, espuma) o <b>ayudar</b> (lavado mágico, robots, lavadoras turbo). Dos rankings en pantalla: <b>quién ha enviado más ropa</b> y <b>quién ha ayudado más a lavar</b>.</p></div>
