@@ -5,6 +5,9 @@
  * cap = prendas base (se multiplica por stats.transportMul del nivel).
  * speed = multiplicador de velocidad de movimiento del jugador.
  */
+/** El jugador empieza ya con el carrito de mano (nivel 1 de TRANSPORT). */
+export const BASE_TRANSPORT = 1;
+
 export const TRANSPORT = [
   { id: 'hands', name: 'Manos', icon: '🧤', cap: 0, speed: 1, desc: 'Recoges unas pocas prendas con las manos.' },
   { id: 'cart', name: 'Carrito pequeño', icon: '🛒', cap: 450, speed: 0.95, desc: 'Un carrito de lavandería con bolsa de lona.' },
@@ -14,7 +17,7 @@ export const TRANSPORT = [
 ];
 
 export const UPGRADES = [
-  { id: 'transport', name: 'Mejor transporte', icon: '🚚', desc: 'Desbloquea el siguiente sistema de transporte (más capacidad).', base: 350, growth: 3.2, max: () => TRANSPORT.length - 1 },
+  { id: 'transport', name: 'Mejor transporte', icon: '🚚', desc: 'Desbloquea el siguiente sistema de transporte (más capacidad).', base: 350, growth: 3.2, max: () => TRANSPORT.length - 1 - BASE_TRANSPORT },
   { id: 'washer', name: 'Nueva lavadora gigante', icon: '🌀', desc: 'Instala otra lavadora industrial en un hueco libre.', base: 900, growth: 1.45, max: (lvl) => lvl.washers.length - lvl.startWashers },
   { id: 'washSpeed', name: 'Motores turbo', icon: '⚡', desc: 'Ciclos de lavado un 15% más rápidos.', base: 700, growth: 1.8, max: () => 5 },
   { id: 'capacity', name: 'Tambores gigantes', icon: '🛢️', desc: '+30% de capacidad en todas las lavadoras.', base: 1100, growth: 1.9, max: () => 4 },
@@ -34,7 +37,7 @@ export function upgradeCost(up, owned, levelIndex) {
 export function computeMods(owned = {}) {
   const g = (k) => owned[k] || 0;
   return {
-    transport: g('transport'),
+    transport: Math.min(TRANSPORT.length - 1, BASE_TRANSPORT + g('transport')),
     washTimeMul: Math.pow(0.85, g('washSpeed')),
     capMul: 1 + 0.3 * g('capacity'),
     armMul: 1 + 0.5 * g('armCap'),

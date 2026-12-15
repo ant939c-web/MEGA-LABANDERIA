@@ -8,7 +8,7 @@
 // prenda depositada en una lavadora cuenta al instante como lavada.
 
 import { washerAccess, beltGeometry, beltPoint, beltNearest, blockedZones, pileRadiusFor, FLOOR_FULL } from './levels.js';
-import { UPGRADE_INDEX, TRANSPORT, upgradeCost, computeMods } from './upgrades.js';
+import { UPGRADE_INDEX, TRANSPORT, BASE_TRANSPORT, upgradeCost, computeMods } from './upgrades.js';
 
 export class Holder {
   constructor(capFn) { this.capFn = capFn; this.count = 0; }
@@ -53,7 +53,7 @@ export class LaundrySim {
     this.beltGeo = beltGeometry(level.belt);
     this.belt = { items: [], speed: this.S.beltSpeed };
     this.hands = new Holder(() => this.armCap);
-    this.carrier = { tier: 0, attached: true, x: level.spawn.x, z: level.spawn.z - 1.5, yaw: 0, holder: new Holder(() => this.carrierCap) };
+    this.carrier = { tier: BASE_TRANSPORT, attached: true, x: level.spawn.x, z: level.spawn.z - 1.5, yaw: 0, holder: new Holder(() => this.carrierCap) };
     this.robots = [];
     this.foamZones = [];
     this.boosts = { washUntil: 0, washMul: 1 };

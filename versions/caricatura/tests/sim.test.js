@@ -62,8 +62,12 @@ test('mecánica principal: recoger de un montón → llevar a la lavadora → ar
 test('sistemas de transporte: más capacidad por nivel desbloqueado', () => {
   const sim = new LaundrySim(LEVELS[2]);
   sim.coins = 1e9;
+  // se empieza ya con el carrito de mano
+  assert.equal(sim.carrier.tier, 1);
+  assert.ok(sim.usingCarrier);
+  assert.equal(sim.playerSlot.t, 'carrier');
   const caps = [sim.playerLoad.cap];
-  for (let t = 1; t < TRANSPORT.length; t++) {
+  for (let t = 2; t < TRANSPORT.length; t++) {
     assert.ok(sim.buy('transport'));
     assert.equal(sim.carrier.tier, t);
     assert.ok(sim.usingCarrier);
