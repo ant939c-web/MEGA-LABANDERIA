@@ -220,8 +220,8 @@ table.map input, table.map select { width: 100%; padding: 5px 6px; }
 @media (max-aspect-ratio: 4/5) {
   #counter { min-width: 0; width: 92vw; top: 8px; padding: 8px 12px; }
   #counter .num { font-size: 44px; }
-  #left { top: 130px; width: 46vw; left: 8px; }
-  #right { top: 130px; width: 46vw; right: 8px; }
+  #left { top: 170px; width: 46vw; left: 8px; }
+  #right { top: 170px; width: 46vw; right: 8px; }
   #objectives .obj:nth-child(n+5) { display: none; }
   #top .tg:nth-child(n+5) { display: none; }
   #feed { width: 70vw; bottom: 150px; left: 8px; max-height: 28vh; }
