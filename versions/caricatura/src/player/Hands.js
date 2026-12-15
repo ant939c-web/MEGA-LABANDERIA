@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { garmentLibrary } from '../render/GarmentGeometry.js';
 import { garmentMaterial, garmentColor } from '../render/GarmentField.js';
 import { workerMaterials } from '../world/Worker.js';
+import { buildRealHand, curlHand } from './RealHand.js';
 
 const PI = Math.PI;
 const damp = (a, b, k, dt) => a + (b - a) * Math.min(1, k * dt);
@@ -15,8 +16,8 @@ const POSES = {
   idle: { L: [-0.32, -0.52, -0.42, 0.25, 0.15, 0.25, 0.35], R: [0.32, -0.52, -0.42, 0.25, -0.15, -0.25, 0.35] },
   carry: { L: [-0.2, -0.3, -0.48, 0.9, 0.5, 0.4, 0.6], R: [0.2, -0.3, -0.48, 0.9, -0.5, -0.4, 0.6] },
   cart: { L: [-0.26, -0.42, -0.62, -0.35, 0, 0.05, 0.95], R: [0.26, -0.42, -0.62, -0.35, 0, -0.05, 0.95] },
-  reach: { L: [-0.2, -0.5, -0.78, -0.7, 0.2, 0.3, 0.0], R: [0.2, -0.5, -0.78, -0.7, -0.2, -0.3, 0.0] },
-  grab: { L: [-0.16, -0.45, -0.7, -0.5, 0.3, 0.4, 0.9], R: [0.16, -0.45, -0.7, -0.5, -0.3, -0.4, 0.9] },
+  reach: { L: [-0.19, -0.4, -0.66, -0.3, -0.3, 0.35, 0.05], R: [0.19, -0.4, -0.66, -0.3, 0.3, -0.35, 0.05] },
+  grab: { L: [-0.17, -0.39, -0.62, -0.2, -0.35, 0.5, 0.9], R: [0.17, -0.39, -0.62, -0.2, 0.35, -0.5, 0.9] },
   push: { L: [-0.2, -0.32, -0.8, -0.1, 0.1, 0.2, 0.0], R: [0.2, -0.32, -0.8, -0.1, -0.1, -0.2, 0.0] },
   pour: { L: [-0.35, -0.7, -0.4, 0.3, 0, 0.2, 0.4], R: [0.12, -0.25, -0.55, 0.1, -0.3, -1.6, 0.85] },
   press: { L: [-0.35, -0.7, -0.4, 0.3, 0, 0.2, 0.4], R: [0.08, -0.25, -0.75, -0.1, 0, 0, 0.5] },
@@ -24,39 +25,22 @@ const POSES = {
   sort: { L: [-0.25, -0.45, -0.62, -0.7, 0.3, 0.4, 0.6], R: [0.25, -0.45, -0.62, -0.7, -0.3, -0.4, 0.6] },
 };
 
-function buildHand(side, sleeveMat, gloveMat) {
+function buildHand(side, sleeveMat) {
   const s = side === 'L' ? -1 : 1;
   const root = new THREE.Group();
-  // antebrazo con manga del uniforme
-  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.07, 0.42, 14), sleeveMat);
-  sleeve.rotation.x = PI / 2; sleeve.position.z = 0.27; root.add(sleeve);
-  const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.05, 14), workerMaterials().gloveCuff);
-  cuff.rotation.x = PI / 2; cuff.position.z = 0.06; root.add(cuff);
-  // banda reflectante del puño del uniforme
-  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.066, 0.025, 14, 1, true), workerMaterials().reflective);
-  band.rotation.x = PI / 2; band.position.z = 0.16; root.add(band);
-  // palma
-  const palm = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.035, 0.1, 2, 1, 2), gloveMat);
-  palm.position.set(0, 0, -0.02); root.add(palm);
-  const fingers = [];
-  for (let i = 0; i < 4; i++) {
-    const base = new THREE.Group();
-    base.position.set((i - 1.5) * 0.024, 0, -0.07);
-    const len = [0.045, 0.05, 0.048, 0.038][i];
-    const seg1 = new THREE.Mesh(new THREE.CapsuleGeometry(0.011, len, 3, 6), gloveMat);
-    seg1.rotation.x = PI / 2; seg1.position.z = -len / 2; base.add(seg1);
-    const mid = new THREE.Group(); mid.position.z = -len; base.add(mid);
-    const seg2 = new THREE.Mesh(new THREE.CapsuleGeometry(0.01, len * 0.8, 3, 6), gloveMat);
-    seg2.rotation.x = PI / 2; seg2.position.z = -len * 0.4; mid.add(seg2);
-    root.add(base);
-    fingers.push({ base, mid });
-  }
-  const thumb = new THREE.Group(); thumb.position.set(-s * 0.05, -0.005, -0.01); thumb.rotation.y = -s * 0.8;
-  const t1 = new THREE.Mesh(new THREE.CapsuleGeometry(0.013, 0.045, 3, 6), gloveMat);
-  t1.rotation.x = PI / 2; t1.position.z = -0.03; thumb.add(t1);
-  root.add(thumb);
+  // antebrazo con manga del uniforme (la mano es de piel, sin guante)
+  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.07, 0.42, 20), sleeveMat);
+  sleeve.rotation.x = PI / 2; sleeve.position.z = 0.29; root.add(sleeve);
+  // dobladillo de la manga
+  const hem = new THREE.Mesh(new THREE.TorusGeometry(0.054, 0.006, 8, 24), sleeveMat);
+  hem.position.z = 0.08; root.add(hem);
+  // banda reflectante del uniforme
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.066, 0.025, 20, 1, true), workerMaterials().reflective);
+  band.rotation.x = PI / 2; band.position.z = 0.18; root.add(band);
+  const hand = buildRealHand(side);
+  root.add(hand.root);
   root.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.frustumCulled = false; } });
-  return { root, fingers, thumb, side: s, cur: [...POSES.hidden[side]] };
+  return { root, fingers: hand.fingers, thumb: hand.thumb, side: s, cur: [...POSES.hidden[side]] };
 }
 
 export class Hands {
@@ -68,10 +52,10 @@ export class Hands {
     // mismos materiales que el trabajador en tercera persona (uniforme y guantes)
     const W = workerMaterials();
     this.sleeveMat = W.uniform;
-    this.gloveMat = W.glove;
     this.bandMat = W.reflective;
-    this.L = buildHand('L', this.sleeveMat, this.gloveMat);
-    this.R = buildHand('R', this.sleeveMat, this.gloveMat);
+    this.L = buildHand('L', this.sleeveMat);
+    this.R = buildHand('R', this.sleeveMat);
+    this.curlHand = curlHand;
     this.pivot.add(this.L.root, this.R.root);
     // fardo de ropa en brazos
     const lib = garmentLibrary();
@@ -170,10 +154,13 @@ export class Hands {
       if (work === 'fold') { x += h.side * (0.06 + wobble * 0.08); rz += h.side * wobble * 0.6; y += Math.abs(wobble) * 0.04; }
       if (work === 'sort') { const ph = h === this.L ? wobble : -wobble; z -= Math.max(0, ph) * 0.12; x += h.side * Math.max(0, ph) * 0.08; curl = ph > 0 ? 0.1 : 0.85; }
       if (a && a.name === 'pour' && h === this.R) { rz -= Math.sin(a.t / a.dur * PI) * 0.6; }
+      // pantalla vertical (TikTok): el campo horizontal es estrecho, se acercan las
+      // manos al centro y se suben un poco para que no queden fuera de cuadro
+      const narrow = Math.min(1, (camera.aspect || 1.6) / 1.3);
+      x *= 0.72 + 0.28 * narrow; y += (1 - narrow) * 0.14;
       h.root.position.set(x + this.sway.x, y + walk * (h === this.L ? 1 : -1) + this.sway.y, z);
       h.root.rotation.set(rx, ry, rz);
-      for (const f of h.fingers) { f.base.rotation.x = -curl * 1.2; f.mid.rotation.x = -curl * 1.4; }
-      h.thumb.rotation.x = -curl * 0.8;
+      curlHand(h, curl);
     }
     // fardo
     const showBundle = carrying && !pushing;
