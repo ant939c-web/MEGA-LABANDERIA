@@ -53,6 +53,13 @@ export function garmentMaterial() {
 }
 
 /** Color de una prenda según su tipo, estado y un valor aleatorio. */
+const _hsl = { h: 0, s: 0, l: 0 };
+/** Tono de una prenda dentro de un montón: un poco menos saturada y con más o menos luz. */
+function moundTone(c, r) {
+  c.getHSL(_hsl);
+  return c.setHSL(_hsl.h, _hsl.s * (0.78 + r * 0.17), _hsl.l * (0.8 + r * 0.22));
+}
+
 export function garmentColor(type, kind, r, out = new THREE.Color(), palette = null) {
   const pal = palette || GARMENT_TYPES[type].colors;
   out.set(pal[Math.floor(r * pal.length) % pal.length]);
@@ -255,9 +262,10 @@ export class MoundPile {
       this.samples.push({
         u: Math.cos(a) * rr, v: Math.sin(a) * rr, rr,
         type, variant: rand() < 0.5 ? 0 : 1,
-        yaw: rand() * Math.PI * 2, tilt: (rand() - 0.5) * 0.9, roll: (rand() - 0.5) * 0.9,
-        lift: rand() * 0.12, sc: 1.0 + rand() * 0.4, // caricatura: prendas más grandes
-        color: garmentColor(type, kind, cr, new THREE.Color(), palette),
+        yaw: rand() * Math.PI * 2, tilt: (rand() - 0.5) * 0.45, roll: (rand() - 0.5) * 0.45,
+        lift: rand() * 0.12, sc: 1.15 + rand() * 0.4, // caricatura: prendas más grandes
+        // tonos variados y algo apagados: una montaña real no es confeti de colores puros
+        color: moundTone(garmentColor(type, kind, cr, new THREE.Color(), palette), rand()),
         id: -1, lod: -1,
         order: rand(),
       });
@@ -286,7 +294,7 @@ export class MoundPile {
     const ru = Math.max(4, Math.round(2 * Math.PI * r / 3)), rv = Math.max(2, Math.round(r * 1.2 / 3));
     const cmap = pt.map.clone(), cnrm = pt.normalMap.clone();
     cmap.repeat.set(ru, rv); cnrm.repeat.set(ru, rv);
-    this.coreMat = new THREE.MeshStandardMaterial({ color: '#d6cec2', map: cmap, normalMap: cnrm, normalScale: new THREE.Vector2(1.3, 1.3), roughness: 0.95, vertexColors: true });
+    this.coreMat = new THREE.MeshStandardMaterial({ color: '#8f877d', map: cmap, normalMap: cnrm, normalScale: new THREE.Vector2(1.3, 1.3), roughness: 0.95, vertexColors: true });
     this.coreMat.defines = { ...CLOTH_DEFINES };
     this.core = new THREE.Mesh(coreGeo, this.coreMat);
     this.core.castShadow = true;
@@ -508,7 +516,7 @@ export class MoundPile {
         if (c < y) y = c - s.lift * 0.4;
       }
       const ddx = this.x + lx - cx, ddz = this.z + lz - cz;
-      const lod = camPos && ddx * ddx + ddz * ddz > 484 ? 1 : 0;
+      const lod = camPos && ddx * ddx + ddz * ddz > 900 ? 1 : 0;
       const geo = this.batch.geoId(s.type, s.variant, lod);
       if (s.id < 0) { s.id = this.batch.alloc(geo); s.lod = lod; if (s.id < 0) continue; this.batch.set(s.id, null, null, s.color); }
       else if (s.lod !== lod) { mesh.setGeometryIdAt(s.id, geo); s.lod = lod; }
@@ -535,7 +543,7 @@ export class MoundPile {
     for (const s of this.byOrder) {
       if (s.id < 0 || s.wx === undefined) continue;
       const dx = s.wx - cx, dz = s.wz - cz;
-      const lod = dx * dx + dz * dz > 484 ? 1 : 0;
+      const lod = dx * dx + dz * dz > 900 ? 1 : 0;
       if (lod !== s.lod) { mesh.setGeometryIdAt(s.id, this.batch.geoId(s.type, s.variant, lod)); s.lod = lod; }
     }
   }

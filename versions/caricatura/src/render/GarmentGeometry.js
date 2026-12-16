@@ -95,7 +95,7 @@ function garmentGeo(typeIndex, typeId, scale, variant, detail) {
   // densidad según el tamaño real (~5 cm por celda en alto detalle)
   const spanM = Math.max(...pts.map((q) => Math.abs(q[0]))) * 2 * scale;
   const hiRes = Math.max(10, Math.min(18, Math.round(Math.max(spanM, scale) / 0.055)));
-  const res = detail === 'hi' ? hiRes : Math.max(4, Math.round(hiRes / 2.6));
+  const res = detail === 'hi' ? hiRes : Math.max(6, Math.round(hiRes / 1.8));
   let geo = clothGrid(pts, res);
   const p = geo.attributes.position, n = p.count;
   const m = typeMapper(typeIndex);
