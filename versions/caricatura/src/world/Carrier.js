@@ -23,19 +23,123 @@ function wheel(r, w, x, y, z) {
   return g;
 }
 
-function bulgyBag(w, h, d, mat) {
-  const geo = new THREE.BoxGeometry(w, h, d, 4, 4, 4);
+// ---------- Carrito de lavandería realista (tier 1) ----------
+let CANVAS = null;
+/** Lona de algodón: trama tejida (mapa de normales) y ligeras manchas de uso. */
+function canvasMaterials() {
+  if (CANVAS) return CANVAS;
+  const S = 128, h = new Float32Array(S * S);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const wx = Math.sin((x / S) * PI * 2 * 24), wy = Math.sin((y / S) * PI * 2 * 24);
+    h[y * S + x] = ((Math.floor(x / (S / 24)) + Math.floor(y / (S / 24))) % 2 ? wx : wy) * 0.5 + Math.random() * 0.15;
+  }
+  const nc = document.createElement('canvas'); nc.width = nc.height = S;
+  const ctx = nc.getContext('2d'), img = ctx.createImageData(S, S);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const at = (xx, yy) => h[((yy + S) % S) * S + ((xx + S) % S)];
+    const dx = at(x + 1, y) - at(x - 1, y), dy = at(x, y + 1) - at(x, y - 1), l = Math.hypot(dx, dy, 1), i = (y * S + x) * 4;
+    img.data[i] = (-dx / l * 0.5 + 0.5) * 255; img.data[i + 1] = (-dy / l * 0.5 + 0.5) * 255; img.data[i + 2] = (1 / l * 0.5 + 0.5) * 255; img.data[i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  const cc = document.createElement('canvas'); cc.width = cc.height = 256;
+  const c2 = cc.getContext('2d'); c2.fillStyle = '#fff'; c2.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 160; i++) { c2.fillStyle = `rgba(60,55,50,${Math.random() * 0.05})`; c2.beginPath(); c2.arc(Math.random() * 256, Math.random() * 256, 4 + Math.random() * 24, 0, PI * 2); c2.fill(); }
+  const normalMap = new THREE.CanvasTexture(nc), map = new THREE.CanvasTexture(cc);
+  map.colorSpace = THREE.SRGBColorSpace;
+  for (const tx of [normalMap, map]) { tx.wrapS = tx.wrapT = THREE.RepeatWrapping; }
+  normalMap.repeat.set(5, 5); map.repeat.set(1.5, 1.5);
+  CANVAS = {
+    bag: new THREE.MeshStandardMaterial({ color: '#4a5a70', map, normalMap, normalScale: new THREE.Vector2(0.6, 0.6), roughness: 0.95, side: THREE.DoubleSide }),
+    hem: new THREE.MeshStandardMaterial({ color: '#3a4758', map, normalMap, normalScale: new THREE.Vector2(0.6, 0.6), roughness: 0.92 }),
+    patch: new THREE.MeshStandardMaterial({ color: '#e9e6dc', roughness: 0.9 }),
+  };
+  return CANVAS;
+}
+
+/** Rectángulo de esquinas redondeadas (lazo cerrado) en el plano XZ a la altura y. */
+function roundRect(w, d, y, r, n = 6) {
+  const pts = [], hw = w / 2 - r, hd = d / 2 - r;
+  const corners = [[hw, hd, 0], [-hw, hd, PI / 2], [-hw, -hd, PI], [hw, -hd, PI * 1.5]];
+  for (const [cx, cz, a0] of corners) for (let k = 0; k <= n; k++) { const a = a0 + (k / n) * PI / 2; pts.push(new THREE.Vector3(cx + Math.cos(a) * r, y, cz + Math.sin(a) * r)); }
+  return pts;
+}
+function tube(points, radius, mat, closed = false, seg = 64) {
+  const curve = new THREE.CatmullRomCurve3(points, closed, 'centripetal');
+  const m = new THREE.Mesh(new THREE.TubeGeometry(curve, seg, radius, 10, closed), mat);
+  m.castShadow = true;
+  return m;
+}
+
+/** Rueda giratoria (rodaja) de carrito: placa, horquilla, rueda de goma y buje. */
+function caster(x, y, z, steel) {
+  const g = new THREE.Group(); g.position.set(x, y, z);
+  g.add(cyl(0.035, 0.035, 0.012, steel, { y: 0, seg: 14 }));               // placa giratoria
+  for (const s of [-1, 1]) g.add(box(0.006, 0.09, 0.045, steel, { x: s * 0.024, y: -0.05, z: 0.012 })); // horquilla
+  const w = new THREE.Group(); w.position.set(0, -0.09, 0.02);
+  w.add(cyl(0.055, 0.055, 0.032, M.rubber(), { rz: PI / 2, seg: 20 }));
+  w.add(cyl(0.032, 0.032, 0.036, new THREE.MeshStandardMaterial({ color: '#9aa1a8', roughness: 0.5, metalness: 0.3 }), { rz: PI / 2, seg: 14, cast: false }));
+  w.add(cyl(0.01, 0.01, 0.06, steel, { rz: PI / 2, seg: 8, cast: false }));  // eje
+  g.add(w);
+  return { group: g, wheel: w };
+}
+
+/** Bolsa de lona colgada del marco: fondo redondeado y paredes algo abombadas por el peso. */
+function canvasBag(w, d, top, bottom, mat) {
+  const H = top - bottom;
+  const geo = new THREE.BoxGeometry(1, 1, 1, 14, 10, 16);
   const p = geo.attributes.position, v = new THREE.Vector3();
   for (let i = 0; i < p.count; i++) {
     v.fromBufferAttribute(p, i);
-    const bulge = (1 - Math.abs(v.y) / (h / 2)) * 0.05;
-    v.x *= 1 + bulge; v.z *= 1 + bulge * 0.6;
-    p.setXYZ(i, v.x, v.y, v.z);
+    const t = v.y + 0.5;                                    // 0 abajo, 1 arriba
+    const belly = Math.sin(Math.min(1, t * 1.25) * PI) * 0.035; // abombado a media altura
+    const pinch = (1 - t) ** 3 * 0.06;                       // fondo recogido
+    let x = v.x * (w + belly * 2 - pinch * 2), z = v.z * (d + belly * 2 - pinch * 2);
+    // esquinas del fondo redondeadas
+    const cr = Math.max(0, 0.25 - t) * 0.5 * (Math.abs(v.x) * 2) * (Math.abs(v.z) * 2);
+    x *= 1 - cr; z *= 1 - cr;
+    // pliegues verticales suaves
+    const fold = Math.sin(v.x * 21 + v.z * 17) * 0.006 * (1 - t);
+    p.setXYZ(i, x + fold, bottom + t * H - (1 - Math.abs(v.x * 2)) * (1 - Math.abs(v.z * 2)) * (t < 0.01 ? 0.04 : 0), z + fold);
   }
   geo.computeVertexNormals();
-  const m = new THREE.Mesh(geo, [mat, mat, new THREE.MeshBasicMaterial({ visible: false }), mat, mat, mat]);
-  m.castShadow = true;
+  const hide = new THREE.MeshBasicMaterial({ visible: false });
+  const m = new THREE.Mesh(geo, [mat, mat, hide, mat, mat, mat]); // sin tapa
+  m.castShadow = true; m.receiveShadow = true;
   return m;
+}
+
+function buildLaundryCart(style) {
+  const r = new THREE.Group(), wheels = [];
+  const steel = new THREE.MeshStandardMaterial({ color: '#d4d8dc', metalness: 0.9, roughness: 0.28 });
+  const C = canvasMaterials();
+  const W = 0.86, D = 1.24, TOP = 0.98, BOT = 0.24, R = 0.07;
+  // marco: aro superior, aro inferior y cuatro postes con esquinas curvadas
+  r.add(tube(roundRect(W, D, TOP, R), 0.016, steel, true, 96));
+  r.add(tube(roundRect(W, D, BOT, R), 0.014, steel, true, 96));
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const x = sx * (W / 2 - 0.012), z = sz * (D / 2 - 0.012);
+    r.add(cyl(0.014, 0.014, TOP - BOT, steel, { x, y: (TOP + BOT) / 2, z, seg: 10 }));
+  }
+  // travesaños de la base que sujetan la bolsa
+  for (const sz of [-0.3, 0.3]) r.add(cyl(0.011, 0.011, W - 0.02, steel, { y: BOT, z: sz, rz: PI / 2, seg: 8 }));
+  // asa de empuje (lado del jugador, -Z) con puño de goma
+  const hz = -D / 2, hy = TOP + 0.04;
+  r.add(tube([new THREE.Vector3(-W / 2 + 0.02, TOP, hz + 0.02), new THREE.Vector3(-W / 2 + 0.03, hy + 0.04, hz - 0.12), new THREE.Vector3(-W / 2 + 0.1, hy + 0.06, hz - 0.2),
+    new THREE.Vector3(W / 2 - 0.1, hy + 0.06, hz - 0.2), new THREE.Vector3(W / 2 - 0.03, hy + 0.04, hz - 0.12), new THREE.Vector3(W / 2 - 0.02, TOP, hz + 0.02)], 0.015, steel, false, 64));
+  r.add(cyl(0.022, 0.022, W - 0.34, new THREE.MeshStandardMaterial({ color: '#202124', roughness: 0.75 }), { y: hy + 0.06, z: hz - 0.2, rz: PI / 2, seg: 14 }));
+  // bolsa de lona y dobladillo envolviendo el aro superior
+  r.add(canvasBag(W - 0.02, D - 0.02, TOP - 0.01, BOT + 0.02, C.bag));
+  r.add(tube(roundRect(W + 0.012, D + 0.012, TOP - 0.035, R + 0.006), 0.03, C.hem, true, 96));
+  // etiqueta cosida en el lateral
+  for (const s of [-1, 1]) { const pt = box(0.005, 0.12, 0.26, C.patch, { x: s * (W / 2 + 0.03), y: TOP - 0.2, z: 0.15, cast: false }); r.add(pt); }
+  // parachoques de goma en las esquinas de la base
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) r.add(cyl(0.035, 0.035, 0.05, M.rubber(), { x: sx * (W / 2 - 0.01), y: BOT, z: sz * (D / 2 - 0.01), seg: 14 }));
+  // cuatro rodajas giratorias
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const c = caster(sx * (W / 2 - 0.06), BOT - 0.02, sz * (D / 2 - 0.08), steel);
+    r.add(c.group); wheels.push(c.wheel);
+  }
+  return { root: r, wheels, bed: { w: W - 0.1, d: D - 0.1, h: 0.62, y: 0.3 }, slots: 40 };
 }
 
 /** Construye la malla de un tier. Devuelve {root, wheels, bed:{w,d,h,y}, label}. */
@@ -43,16 +147,7 @@ export function buildTier(tier, style) {
   const r = new THREE.Group();
   const wheels = [];
   const accent = new THREE.MeshStandardMaterial({ color: style.raw.accent, roughness: 0.8 });
-  if (tier === 1) {
-    r.add(bulgyBag(1.0, 0.75, 1.4, accent).translateY(0.72));
-    const frame = M.chrome();
-    for (const sx of [-0.52, 0.52]) for (const sz of [-0.72, 0.72]) r.add(cyl(0.025, 0.025, 0.9, frame, { x: sx, y: 0.65, z: sz, seg: 8 }));
-    for (const sz of [-0.72, 0.72]) r.add(cyl(0.02, 0.02, 1.05, frame, { y: 1.1, z: sz, rz: PI / 2, seg: 8 }));
-    for (const sx of [-0.52, 0.52]) r.add(cyl(0.02, 0.02, 1.45, frame, { x: sx, y: 1.1, rx: PI / 2, seg: 8 }));
-    r.add(cyl(0.03, 0.03, 1.0, M.rubber(), { y: 1.15, z: -0.95, rz: PI / 2, seg: 10 }));
-    for (const sx of [-0.45, 0.45]) for (const sz of [-0.62, 0.62]) { const w = wheel(0.11, 0.06, sx, 0.11, sz); r.add(w); wheels.push(w); }
-    return { root: r, wheels, bed: { w: 0.95, d: 1.3, h: 0.6, y: 0.4 }, slots: 34 };
-  }
+  if (tier === 1) return buildLaundryCart(style);
   if (tier === 2) {
     const steel = M.steel();
     r.add(box(1.4, 0.08, 2.0, M.darkSteel(), { y: 0.35 }));
@@ -183,7 +278,8 @@ export class CarrierView {
     const cx = c.x + Math.sin(c.yaw) * (b.z || 0), cz = c.z + Math.cos(c.yaw) * (b.z || 0);
     this.box.min.set(cx - R, 0, cz - R); this.box.max.set(cx + R, b.y + b.h + 0.3, cz + R);
     const T = TRANSPORT[c.tier];
-    this.board.sprite.visible = !ridden;
+    // el cartel solo se ve con el transporte aparcado: empujándolo taparía la vista
+    this.board.sprite.visible = !ridden && !c.attached;
     this.board.draw(T.name, h.count ? `${fmtShort(h.count)} / ${fmtShort(h.cap)}` : `Vacío · cabe ${fmtShort(h.cap)}`, h.count / h.cap, h.count >= h.cap ? '#ff5c5c' : h.count ? '#ffd23f' : '#8fa3b8', T.icon);
   }
 
