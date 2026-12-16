@@ -12,6 +12,7 @@
 import * as THREE from 'three';
 import { GARMENT_TYPES, buildMixTable, pickFromMix } from '../sim/garments.js';
 import { garmentLibrary, OUTLINES, sinkDepth } from './GarmentGeometry.js';
+import { garmentAtlas } from './GarmentAtlas.js';
 import { cloth, rng, heightToNormal } from './textures.js';
 
 const _m = new THREE.Matrix4();
@@ -27,7 +28,7 @@ const _n = new THREE.Vector3();
 export const FLOOR_Y = 0.04;
 
 export const TINT = {
-  dirty: (c, r) => c.multiplyScalar(0.9 + r * 0.1).lerp(_tmpBrown, 0.04 + r * 0.05), // caricatura: "sucia" pero de colores vivos
+  dirty: (c, r) => c.multiplyScalar(0.86 + r * 0.12).lerp(_tmpBrown, 0.05 + r * 0.07), // ropa usada: algo apagada
   sorted: (c, r) => c.multiplyScalar(0.62 + r * 0.1).lerp(_tmpBrown, 0.15),
   wet: (c) => c.multiplyScalar(0.72),
   dry: (c) => c,
@@ -36,15 +37,18 @@ export const TINT = {
 const _tmpBrown = new THREE.Color('#5a4630');
 
 let SHARED_MAT = null;
-/** Material único de todas las prendas (caricatura: tela mate, color plano, sin relieve). */
+/** Para los materiales de tela realista: sin sombreado de caricatura ni contornos de tinta. */
+export const CLOTH_DEFINES = { REALISTIC: '', REALISTIC_CLOTH: '' };
+
+/** Material único de todas las prendas: tela realista con atlas de detalles (costuras, botones, tramas). */
 export function garmentMaterial() {
   if (SHARED_MAT) return SHARED_MAT;
-  const f = cloth(21);
-  const map = f.map.clone(); map.needsUpdate = true; map.repeat.set(1, 1);
-  // CARICATURA: tela mate de color plano (sin brillo de terciopelo ni relieve)
+  const { map, normalMap } = garmentAtlas();
   SHARED_MAT = new THREE.MeshStandardMaterial({
-    map, roughness: 1, metalness: 0, side: THREE.DoubleSide, vertexColors: true,
+    map, normalMap, normalScale: new THREE.Vector2(0.9, 0.9),
+    roughness: 0.93, metalness: 0, side: THREE.DoubleSide, vertexColors: true,
   });
+  SHARED_MAT.defines = { ...CLOTH_DEFINES };
   return SHARED_MAT;
 }
 
@@ -76,7 +80,7 @@ export function patchTexture(mix, kind = 'dirty', seed = 1, palette = null) {
   const rand = rng(seed * 97 + 5);
   const table = buildMixTable(mix);
   const c = new THREE.Color(), c2 = new THREE.Color();
-  g.fillStyle = '#3a2a4a'; g.fillRect(0, 0, S, S); // caricatura: fondo morado de tinta, no marrón
+  g.fillStyle = '#2c2925'; g.fillRect(0, 0, S, S); // huecos entre prendas: sombra profunda
   hg.fillStyle = '#000'; hg.fillRect(0, 0, S, S);
   const hex = (col) => '#' + col.getHexString(THREE.SRGBColorSpace);
   const N = 230; // caricatura: menos prendas que el original y más grandes (se leen de lejos)
@@ -105,23 +109,24 @@ export function patchTexture(mix, kind = 'dirty', seed = 1, palette = null) {
       if (X < -sc || X > S + sc || Y < -sc || Y > S + sc) continue;
       // --- color ---
       g.save(); g.translate(X, Y); g.rotate(a); g.scale(sx, sy);
-      // CARICATURA: color plano, sombra dura de pegatina, contorno de tinta grueso
-      g.shadowColor = 'rgba(29,19,40,0.6)'; g.shadowBlur = 0; g.shadowOffsetX = 7; g.shadowOffsetY = 9;
+      // tela realista: sombra difusa debajo, volumen con degradado y pliegues suaves
+      g.shadowColor = 'rgba(15,12,10,0.55)'; g.shadowBlur = 18; g.shadowOffsetX = 4; g.shadowOffsetY = 6;
       path(g); g.fillStyle = hex(c); g.fill();
-      g.shadowColor = 'transparent'; g.shadowOffsetX = g.shadowOffsetY = 0;
+      g.shadowColor = 'transparent'; g.shadowBlur = 0; g.shadowOffsetX = g.shadowOffsetY = 0;
       g.save(); g.clip();
-      // un brillo plano y pequeño arriba-izquierda (nada de manchas ovaladas)
-      g.fillStyle = 'rgba(255,255,255,0.14)';
-      g.beginPath(); g.ellipse(-0.2, -0.22, 0.16, 0.07, -0.5, 0, Math.PI * 2); g.fill();
-      // pliegues: trazos de tinta cortos (como en un cómic)
-      for (const [fx, fy, fa, fl] of folds.slice(0, 2)) {
+      const vol = g.createRadialGradient(-0.08, -0.12, 0.02, 0, 0, 0.6);
+      vol.addColorStop(0, 'rgba(255,255,255,0.10)'); vol.addColorStop(0.6, 'rgba(0,0,0,0)'); vol.addColorStop(1, 'rgba(0,0,0,0.28)');
+      g.fillStyle = vol; g.fillRect(-0.7, -0.7, 1.4, 1.4);
+      for (const [fx, fy, fa, fl] of folds) {
         g.save(); g.translate(fx * 0.5, fy * 0.5); g.rotate(fa);
-        g.lineCap = 'round'; g.strokeStyle = 'rgba(29,19,40,0.55)'; g.lineWidth = 0.035;
-        g.beginPath(); g.moveTo(-fl * 0.6, 0); g.quadraticCurveTo(0, 0.07, fl * 0.6, 0.02); g.stroke();
+        const fg = g.createLinearGradient(0, -0.06, 0, 0.06);
+        fg.addColorStop(0, 'rgba(255,255,255,0)'); fg.addColorStop(0.42, 'rgba(255,255,255,0.10)'); fg.addColorStop(0.58, 'rgba(0,0,0,0.22)'); fg.addColorStop(1, 'rgba(0,0,0,0)');
+        g.fillStyle = fg; g.beginPath(); g.ellipse(0, 0, fl, 0.06, 0, 0, Math.PI * 2); g.fill();
         g.restore();
       }
       g.restore();
-      path(g); g.lineJoin = 'round'; g.lineWidth = 0.06; g.strokeStyle = '#1d1328'; g.stroke();
+      // borde de la tela: dobladillo algo más oscuro, sin tinta
+      path(g); g.lineJoin = 'round'; g.lineWidth = 0.025; g.strokeStyle = 'rgba(0,0,0,0.22)'; g.stroke();
       g.restore();
       // --- altura ---
       hg.save(); hg.translate(X, Y); hg.rotate(a); hg.scale(sx, sy);
@@ -281,7 +286,8 @@ export class MoundPile {
     const ru = Math.max(4, Math.round(2 * Math.PI * r / 3)), rv = Math.max(2, Math.round(r * 1.2 / 3));
     const cmap = pt.map.clone(), cnrm = pt.normalMap.clone();
     cmap.repeat.set(ru, rv); cnrm.repeat.set(ru, rv);
-    this.coreMat = new THREE.MeshStandardMaterial({ color: '#cfc6b8', map: cmap, normalMap: cnrm, normalScale: new THREE.Vector2(1.1, 1.1), roughness: 1, vertexColors: true });
+    this.coreMat = new THREE.MeshStandardMaterial({ color: '#d6cec2', map: cmap, normalMap: cnrm, normalScale: new THREE.Vector2(1.3, 1.3), roughness: 0.95, vertexColors: true });
+    this.coreMat.defines = { ...CLOTH_DEFINES };
     this.core = new THREE.Mesh(coreGeo, this.coreMat);
     this.core.castShadow = true;
     this.core.receiveShadow = true;

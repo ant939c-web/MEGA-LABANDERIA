@@ -2,22 +2,10 @@
 // subdivididas y "arrugadas" con ruido para parecer tela caída. Dos variantes
 // por tipo + versión de bajo detalle (LOD) + prenda doblada.
 import * as THREE from 'three';
-import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GARMENT_TYPES } from '../sim/garments.js';
+import { smoothOutline, typeMapper, FOLDED_CELL } from './GarmentAtlas.js';
 
-export const OUTLINES = {
-  shirt: [[-0.08, 0.33], [-0.26, 0.3], [-0.47, 0.17], [-0.39, 0.04], [-0.25, 0.11], [-0.25, -0.34], [0.25, -0.34], [0.25, 0.11], [0.39, 0.04], [0.47, 0.17], [0.26, 0.3], [0.08, 0.33], [0.0, 0.26]],
-  jacket: [[-0.07, 0.36], [-0.27, 0.32], [-0.52, -0.05], [-0.58, -0.36], [-0.45, -0.38], [-0.36, -0.05], [-0.27, 0.06], [-0.27, -0.38], [0.27, -0.38], [0.27, 0.06], [0.36, -0.05], [0.45, -0.38], [0.58, -0.36], [0.52, -0.05], [0.27, 0.32], [0.07, 0.36], [0.0, 0.22]],
-  uniform: [[-0.08, 0.34], [-0.25, 0.31], [-0.5, -0.02], [-0.55, -0.32], [-0.44, -0.34], [-0.35, -0.04], [-0.25, 0.08], [-0.25, -0.42], [0.25, -0.42], [0.25, 0.08], [0.35, -0.04], [0.44, -0.34], [0.55, -0.32], [0.5, -0.02], [0.25, 0.31], [0.08, 0.34], [0.0, 0.25]],
-  pants: [[-0.2, 0.5], [0.2, 0.5], [0.25, -0.5], [0.05, -0.5], [0.0, 0.08], [-0.05, -0.5], [-0.25, -0.5]],
-  shorts: [[-0.22, 0.25], [0.22, 0.25], [0.29, -0.2], [0.04, -0.23], [0.0, 0.02], [-0.04, -0.23], [-0.29, -0.2]],
-  dress: [[-0.08, 0.46], [-0.14, 0.46], [-0.17, 0.18], [-0.13, 0.02], [-0.4, -0.5], [0.4, -0.5], [0.13, 0.02], [0.17, 0.18], [0.14, 0.46], [0.08, 0.46], [0.0, 0.34]],
-  socks: [[-0.07, 0.34], [0.07, 0.34], [0.07, -0.08], [0.2, -0.12], [0.27, -0.18], [0.22, -0.26], [-0.04, -0.26], [-0.08, -0.18]],
-  underwear: [[-0.24, 0.14], [0.24, 0.14], [0.22, 0.02], [0.1, -0.1], [0.05, -0.22], [-0.05, -0.22], [-0.1, -0.1], [-0.22, 0.02]],
-  boxers: [[-0.25, 0.21], [0.25, 0.21], [0.29, -0.19], [0.04, -0.21], [0.0, -0.04], [-0.04, -0.21], [-0.29, -0.19]],
-  towel: [[-0.28, 0.45], [0.28, 0.45], [0.28, -0.45], [-0.28, -0.45]],
-  sheet: [[-0.5, 0.5], [0.5, 0.5], [0.5, -0.5], [-0.5, -0.5]],
-};
+export { OUTLINES } from './outlines.js';
 
 // ruido de valor 3D sencillo para arrugas
 function hash3(x, y, z, s) {
@@ -35,106 +23,129 @@ function vnoise3(x, y, z, s) {
     l(l(c(0, 0, 1), c(1, 0, 1), u), l(c(0, 1, 1), c(1, 1, 1), u), v), w);
 }
 
-function subdivide(geo, levels) {
-  let g = geo.index ? geo.toNonIndexed() : geo;
-  for (let l = 0; l < levels; l++) {
-    const p = g.attributes.position.array, uv = g.attributes.uv.array;
-    const np = [], nu = [];
-    for (let t = 0; t < p.length / 9; t++) {
-      const P = (i) => [p[t * 9 + i * 3], p[t * 9 + i * 3 + 1], p[t * 9 + i * 3 + 2]];
-      const U = (i) => [uv[t * 6 + i * 2], uv[t * 6 + i * 2 + 1]];
-      const a = P(0), b = P(1), c = P(2), ua = U(0), ub = U(1), uc = U(2);
-      const m = (x, y) => x.map((v, i) => (v + y[i]) / 2);
-      const ab = m(a, b), bc = m(b, c), ca = m(c, a), uab = m(ua, ub), ubc = m(ub, uc), uca = m(uc, ua);
-      for (const [x, y, z, ux, uy, uz] of [[a, ab, ca, ua, uab, uca], [ab, b, bc, uab, ub, ubc], [ca, bc, c, uca, ubc, uc], [ab, bc, ca, uab, ubc, uca]]) {
-        np.push(...x, ...y, ...z); nu.push(...ux, ...uy, ...uz);
-      }
-    }
-    g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(np, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(nu, 2));
+function insidePoly(pts, x, y) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i], [xj, yj] = pts[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
   }
+  return inside;
+}
+/** Punto más cercano del contorno y distancia a él. */
+function nearestOnPoly(pts, x, y, out) {
+  let bd = Infinity;
+  for (let i = 0; i < pts.length; i++) {
+    const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % pts.length];
+    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy || 1e-9;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2));
+    const qx = ax + dx * t, qy = ay + dy * t, d = (x - qx) ** 2 + (y - qy) ** 2;
+    if (d < bd) { bd = d; out[0] = qx; out[1] = qy; }
+  }
+  return Math.sqrt(bd);
+}
+
+/**
+ * Malla de tela: rejilla regular dentro de la silueta suavizada; los vértices
+ * del borde se ajustan al contorno. Devuelve posiciones en unidades de prenda.
+ */
+function clothGrid(pts, res) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  const cs = Math.max(x1 - x0, y1 - y0) / res;
+  const nx = Math.ceil((x1 - x0) / cs) + 2, ny = Math.ceil((y1 - y0) / cs) + 2;
+  const gx = (i) => x0 - cs * 0.5 + i * cs, gy = (j) => y0 - cs * 0.5 + j * cs;
+  const kept = new Uint8Array(nx * ny);
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (insidePoly(pts, gx(i) + cs / 2, gy(j) + cs / 2)) kept[j * nx + i] = 1;
+  const vid = new Int32Array((nx + 1) * (ny + 1)).fill(-1);
+  const pos = [], idx = [], near = [0, 0];
+  const cellK = (i, j) => (i >= 0 && j >= 0 && i < nx && j < ny ? kept[j * nx + i] : 0);
+  const vert = (i, j) => {
+    const k = j * (nx + 1) + i;
+    if (vid[k] >= 0) return vid[k];
+    let x = gx(i), y = gy(j);
+    const all = cellK(i - 1, j - 1) && cellK(i, j - 1) && cellK(i - 1, j) && cellK(i, j);
+    if (!all) { nearestOnPoly(pts, x, y, near); x = near[0]; y = near[1]; } // borde: sobre el contorno
+    vid[k] = pos.length / 3; pos.push(x, y, 0);
+    return vid[k];
+  };
+  // triángulo válido: área positiva (mismo sentido que la rejilla) y no degenerado
+  const tri = (a, b, c) => {
+    const ax = pos[a * 3], ay = pos[a * 3 + 1], bx = pos[b * 3], by = pos[b * 3 + 1], cx = pos[c * 3], cy = pos[c * 3 + 1];
+    if ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax) > cs * cs * 0.02) idx.push(a, b, c);
+  };
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    if (!kept[j * nx + i]) continue;
+    const a = vert(i, j), b = vert(i + 1, j), c = vert(i + 1, j + 1), d = vert(i, j + 1);
+    if ((i + j) & 1) { tri(a, b, c); tri(a, c, d); } else { tri(a, b, d); tri(b, c, d); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
   return g;
 }
 
-function shapeFrom(points, scale) {
-  const s = new THREE.Shape();
-  points.forEach(([x, y], i) => (i ? s.lineTo(x * scale, y * scale) : s.moveTo(x * scale, y * scale)));
-  s.closePath();
-  return s;
-}
+// volumen de cada prenda (dos capas de tela, mangas y perneras tubulares) y tamaño de sus arrugas
+const PUFF = { shirt: 0.016, uniform: 0.018, jacket: 0.028, pants: 0.024, shorts: 0.018, dress: 0.01, socks: 0.022, underwear: 0.01, boxers: 0.013, towel: 0.012, sheet: 0.004 };
+const WRINKLE = { sheet: 1.6, towel: 0.85, jacket: 0.9, pants: 1.1, dress: 1.3, shirt: 1.15, uniform: 1.1 };
 
-function crumple(geo, { seed, amp, freq, bend, scale }) {
-  const pos = geo.attributes.position;
-  const v = new THREE.Vector3();
-  const fdir = [Math.cos(seed * 1.7), Math.sin(seed * 1.7)];
-  const fdir2 = [Math.cos(seed * 2.9 + 1), Math.sin(seed * 2.9 + 1)];
-  const detail = new Float64Array(pos.count);
-  let dmin = Infinity, dmax = -Infinity;
-  for (let i = 0; i < pos.count; i++) {
-    v.fromBufferAttribute(pos, i);
-    const nx = v.x / scale, nz = v.z / scale;
-    let y = (vnoise3(nx * freq, nz * freq, 0.5, seed) - 0.5) * amp * 2;
-    y += (vnoise3(nx * freq * 2.3, nz * freq * 2.3, 3.5, seed + 9) - 0.5) * amp * 0.8;
-    // pliegues largos de tela caída: crestas redondeadas y valles marcados
-    const f1 = Math.sin((nx * fdir[0] + nz * fdir[1]) * 9 + seed);
-    const f2 = Math.sin((nx * fdir2[0] + nz * fdir2[1]) * 6.5 + seed * 0.7);
-    y += (1 - Math.abs(f1)) * amp * 0.75 - amp * 0.35;
-    y += (1 - Math.abs(f2)) * amp * 0.45 - amp * 0.2;
-    detail[i] = y;
-    if (y < dmin) dmin = y; if (y > dmax) dmax = y;
-    // curvatura general: los bordes caen
-    const r2 = nx * nx + nz * nz;
-    y += bend * (0.25 - r2) * scale;
-    // ligero desplazamiento lateral para romper la silueta
-    v.x += (vnoise3(nx * 3, nz * 3, 7.1, seed) - 0.5) * 0.05 * scale;
-    v.z += (vnoise3(nx * 3, nz * 3, 9.3, seed) - 0.5) * 0.05 * scale;
-    pos.setXYZ(i, v.x, y * scale, v.z);
+function ridged(x, y, s) { return 1 - Math.abs(vnoise3(x, y, 0.37, s) * 2 - 1); }
+
+function garmentGeo(typeIndex, typeId, scale, variant, detail) {
+  const pts = smoothOutline(typeId);
+  // densidad según el tamaño real (~5 cm por celda en alto detalle)
+  const spanM = Math.max(...pts.map((q) => Math.abs(q[0]))) * 2 * scale;
+  const hiRes = Math.max(10, Math.min(18, Math.round(Math.max(spanM, scale) / 0.055)));
+  const res = detail === 'hi' ? hiRes : Math.max(4, Math.round(hiRes / 2.6));
+  let geo = clothGrid(pts, res);
+  const p = geo.attributes.position, n = p.count;
+  const m = typeMapper(typeIndex);
+  const uv = new Float32Array(n * 2), col = new Float32Array(n * 3);
+  const seed = variant * 31 + typeId.length * 7;
+  const puff = PUFF[typeId] ?? 0.025, wk = WRINKLE[typeId] ?? 1;
+  const amp = (detail === 'hi' ? 0.06 : 0.04) * wk;
+  const fa = seed * 1.7, dir = [Math.cos(fa), Math.sin(fa)];
+  const near = [0, 0];
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const [x, y] of pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, span = Math.max(x1 - x0, y1 - y0);
+  const hgt = new Float32Array(n);
+  let hmin = Infinity, hmax = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const x = p.getX(i), y = p.getY(i);
+    const [u, v] = m.uv(x, y); uv[i * 2] = u; uv[i * 2 + 1] = v;
+    const dEdge = insidePoly(pts, x, y) ? nearestOnPoly(pts, x, y, near) : 0;
+    // volumen: perfil redondeado desde el borde (las piezas estrechas quedan tubulares)
+    const body = puff * Math.sqrt(Math.min(1, dEdge / 0.075));
+    // arrugas orgánicas: ruido "ridged" con dominio deformado + pliegues largos de caída
+    const nx = (x - cx) / span, ny = (y - cy) / span;
+    const wx = nx + (vnoise3(nx * 2.2, ny * 2.2, 5.5, seed) - 0.5) * 0.35, wy = ny + (vnoise3(nx * 2.2, ny * 2.2, 8.5, seed) - 0.5) * 0.35;
+    let wr = (ridged(wx * 4.5, wy * 4.5, seed) ** 2 - 0.45) * amp;
+    wr += (ridged(wx * 9.5, wy * 9.5, seed + 3) ** 3 - 0.3) * amp * 0.45;
+    const fold = Math.sin((wx * dir[0] + wy * dir[1]) * 8 + seed);
+    wr += (Math.pow(1 - Math.abs(fold), 3) - 0.25) * amp * 0.9;
+    // la tela cae por los bordes y se curva un poco en conjunto
+    const r2 = nx * nx + ny * ny;
+    const droop = (0.12 + variant * 0.04) * (0.2 - r2) * 0.35;
+    const edge = -Math.max(0, 0.02 - dEdge) * 0.6;
+    const yv = body + wr * Math.min(1, 0.35 + dEdge * 8) + droop + edge;
+    hgt[i] = wr; hmin = Math.min(hmin, wr); hmax = Math.max(hmax, wr);
+    // ligero desplazamiento lateral: silueta irregular de tela real
+    const jx = (vnoise3(nx * 3, ny * 3, 7.1, seed) - 0.5) * 0.04, jy = (vnoise3(nx * 3, ny * 3, 9.3, seed) - 0.5) * 0.04;
+    p.setXYZ(i, (x + jx) * scale, (y + jy) * scale, yv * scale);
+    col[i * 3] = dEdge;
   }
-  pos.needsUpdate = true;
-  // oclusión ambiental por vértice: los valles de los pliegues quedan en sombra
-  const col = new Float32Array(pos.count * 3);
-  const span = Math.max(1e-6, dmax - dmin);
-  for (let i = 0; i < pos.count; i++) {
-    const t = Math.min(1, Math.max(0, (detail[i] - dmin) / span));
-    const ao = 0.58 + 0.42 * Math.pow(t, 0.7);
+  // oclusión: valles de las arrugas y borde que toca el suelo, algo más oscuros
+  const span2 = Math.max(1e-6, hmax - hmin);
+  for (let i = 0; i < n; i++) {
+    const t = Math.min(1, Math.max(0, (hgt[i] - hmin) / span2)), e = Math.min(1, Math.max(0, col[i * 3] / 0.05));
+    const ao = (0.7 + 0.3 * Math.pow(t, 0.6)) * (0.8 + 0.2 * e);
     col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = ao;
   }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-}
-
-function garmentGeo(typeId, scale, variant, detail) {
-  const outline = OUTLINES[typeId];
-  let geo;
-  if (typeId === 'sheet' || typeId === 'towel') {
-    const w = (outline[1][0] - outline[0][0]) * scale, h = (outline[0][1] - outline[2][1]) * scale;
-    const seg = detail === 'hi' ? (typeId === 'sheet' ? 14 : 10) : 3;
-    geo = new THREE.PlaneGeometry(w, h, seg, seg);
-    geo = geo.toNonIndexed();
-  } else {
-    geo = new THREE.ShapeGeometry(shapeFrom(outline, scale), 2);
-    // UV a partir de la posición
-    const p = geo.attributes.position;
-    const uv = new Float32Array(p.count * 2);
-    for (let i = 0; i < p.count; i++) { uv[i * 2] = p.getX(i) * 2; uv[i * 2 + 1] = p.getY(i) * 2; }
-    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    geo = subdivide(geo, detail === 'hi' ? 2 : 0);
-  }
-  geo.deleteAttribute('normal');
+  // plano XY con relieve en +Z → tumbado (XZ) con relieve hacia +Y
   geo.rotateX(-Math.PI / 2);
-  geo = mergeVertices(geo, 1e-4);
-  const big = typeId === 'sheet' || typeId === 'towel' ? 1.4 : 1;
-  crumple(geo, {
-    seed: variant * 31 + typeId.length * 7,
-    amp: (detail === 'hi' ? 0.09 : 0.055) * big,
-    freq: typeId === 'sheet' ? 4 : 3,
-    bend: 0.12 + variant * 0.05,
-    scale,
-  });
   geo.computeVertexNormals();
-  // UV escalada para la trama de tela
-  const uv = geo.attributes.uv;
-  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 2.2, uv.getY(i) * 2.2);
   geo.computeBoundingSphere();
   geo.computeBoundingBox();
   geo.userData.support = supportPoints(geo);
@@ -188,6 +199,8 @@ function foldedGeo() {
     p.setXYZ(i, v.x, v.y, v.z);
   }
   g.computeVertexNormals();
+  const fm = typeMapper(FOLDED_CELL), fu = g.attributes.uv;
+  for (let i = 0; i < fu.count; i++) { const [u, v] = fm.uv(fu.getX(i), fu.getY(i)); fu.setXY(i, u, v); }
   const col = new Float32Array(p.count * 3);
   for (let i = 0; i < p.count; i++) { const k = p.getY(i) > 0 ? 1 : 0.7; col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = k; }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
@@ -202,10 +215,10 @@ let LIB = null;
 export function garmentLibrary() {
   if (LIB) return LIB;
   const hi = [], lo = [];
-  GARMENT_TYPES.forEach((t) => {
+  GARMENT_TYPES.forEach((t, i) => {
     const s = t.size;
-    hi.push([garmentGeo(t.id, s, 0, 'hi'), garmentGeo(t.id, s, 1, 'hi')]);
-    lo.push(garmentGeo(t.id, s, 2, 'lo'));
+    hi.push([garmentGeo(i, t.id, s, 0, 'hi'), garmentGeo(i, t.id, s, 1, 'hi')]);
+    lo.push(garmentGeo(i, t.id, s, 2, 'lo'));
   });
   LIB = { hi, lo, folded: foldedGeo() };
   return LIB;

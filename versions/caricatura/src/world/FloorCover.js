@@ -8,7 +8,7 @@
 //  2. Prendas 3D sueltas encima (BatchedMesh, LOD por distancia a la cámara)
 //     para que de cerca tenga relieve real: nunca una prenda por objeto.
 import * as THREE from 'three';
-import { GarmentBatch, garmentColor, patchTexture, FLOOR_Y } from '../render/GarmentField.js';
+import { GarmentBatch, garmentColor, patchTexture, FLOOR_Y, CLOTH_DEFINES } from '../render/GarmentField.js';
 import { Noise, rng } from '../render/textures.js';
 import { buildMixTable, pickFromMix } from '../sim/garments.js';
 import { FLOOR_FULL } from '../sim/levels.js';
@@ -70,6 +70,7 @@ export class FloorCover {
       alphaMap: this.mask, alphaTest: 0.5, roughness: 1, metalness: 0,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     });
+    this.mat.defines = { ...CLOTH_DEFINES };
     // máscara: R = sombreado (bordes finos más oscuros, variación), G = cobertura (alphaMap), B = mezcla
     this.mat.onBeforeCompile = (sh) => {
       sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `

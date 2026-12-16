@@ -30,9 +30,19 @@ export function installToonShading() {
   // 1) bandas de luz: 0 · 0.5 · 1 con bordes suavizados (sin dientes de sierra)
   const ramp = `
 float toonRamp( float x ) {
+#ifdef REALISTIC
+  return x;
+#else
   return 0.5 * smoothstep( 0.02, 0.07, x ) + 0.5 * smoothstep( 0.42, 0.49, x );
+#endif
 }
-float toonShadowBand( float s ) { return 0.35 + 0.65 * smoothstep( 0.45, 0.6, s ); }
+float toonShadowBand( float s ) {
+#ifdef REALISTIC
+  return s;
+#else
+  return 0.35 + 0.65 * smoothstep( 0.45, 0.6, s );
+#endif
+}
 `;
   // funciones comunes (disponibles en todos los shaders)
   C.common += ramp;
@@ -52,23 +62,29 @@ float toonShadowBand( float s ) { return 0.35 + 0.65 * smoothstep( 0.45, 0.6, s 
   }
 
   // 3) mate: nada de metal ni reflejos de espejo
-  C.roughnessmap_fragment += '\nroughnessFactor = max( roughnessFactor, 0.72 );\n';
-  C.metalnessmap_fragment += '\nmetalnessFactor *= 0.35;\n';
+  C.roughnessmap_fragment += '\n#ifndef REALISTIC\nroughnessFactor = max( roughnessFactor, 0.72 );\n#endif\n';
+  C.metalnessmap_fragment += '\n#ifndef REALISTIC\nmetalnessFactor *= 0.35;\n#endif\n';
 
   // 4) relieve suave (aspecto dibujado, no fotográfico)
-  rep('normal_fragment_maps', 'mapN.xy *= normalScale;', 'mapN.xy *= normalScale * 0.3;');
+  rep('normal_fragment_maps', 'mapN.xy *= normalScale;', '\n#ifdef REALISTIC\nmapN.xy *= normalScale;\n#else\nmapN.xy *= normalScale * 0.3;\n#endif\n');
 
   // 5) colores más vivos
   C.color_fragment += `
+#ifndef REALISTIC
 {
   float l = dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
   diffuseColor.rgb = max( mix( vec3( l ), diffuseColor.rgb, 1.22 ), 0.0 );
 }
+#endif
 `;
+
+  // 7) la ropa (materiales con REALISTIC_CLOTH) se marca en el alfa del buffer
+  //    para que el pase de contornos no le dibuje tinta: tela realista, sin cómic
+  C.opaque_fragment += '\n#ifdef REALISTIC_CLOTH\ngl_FragColor.a = 0.5;\n#endif\n';
 
   // 6) borde de luz cálido (rim) en las figuras
   C.lights_fragment_end += `
-#if defined( RE_IndirectDiffuse )
+#if defined( RE_IndirectDiffuse ) && !defined( REALISTIC )
 {
   float rimF = pow( 1.0 - saturate( dot( geometryNormal, geometryViewDir ) ), 3.0 );
   reflectedLight.indirectDiffuse += diffuseColor.rgb * smoothstep( 0.35, 0.55, rimF ) * 0.28;
@@ -117,7 +133,14 @@ export const OutlineShader = {
       float lap = abs( l + r + d + u - 4.0 * c ) / c;
       float crease = smoothstep( 0.02, 0.06, lap ) * 0.55 * ( 1.0 - smoothstep( uFadeC.x, uFadeC.y, c ) );
       float e = max( sil, crease );
-      gl_FragColor = vec4( mix( col.rgb, uInk, e * uStrength ), col.a );
+      // ropa realista (alfa 0.5): sin tinta sobre la tela ni en su contorno con el suelo
+      float cl = step( col.a, 0.75 );
+      cl = max( cl, step( texture2D( tDiffuse, vUv + vec2( o.x, 0.0 ) ).a, 0.75 ) * 0.7 );
+      cl = max( cl, step( texture2D( tDiffuse, vUv - vec2( o.x, 0.0 ) ).a, 0.75 ) * 0.7 );
+      cl = max( cl, step( texture2D( tDiffuse, vUv + vec2( 0.0, o.y ) ).a, 0.75 ) * 0.7 );
+      cl = max( cl, step( texture2D( tDiffuse, vUv - vec2( 0.0, o.y ) ).a, 0.75 ) * 0.7 );
+      e *= 1.0 - cl;
+      gl_FragColor = vec4( mix( col.rgb, uInk, e * uStrength ), 1.0 );
       if ( uDebug > 0.5 ) gl_FragColor = vec4( vec3( e, fract( c / 10.0 ), 0.0 ), 1.0 );
     }`,
 };
