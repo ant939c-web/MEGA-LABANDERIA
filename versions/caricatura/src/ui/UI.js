@@ -38,7 +38,6 @@ export class UI {
           <div class="num" id="cNum">1.000.000</div>
           <div class="bar"><i id="cBar"></i></div>
           <div class="sub"><span>Lavada: <b id="cDone">0</b></span><span id="cPct">0%</span><span>Total: <b id="cTot">0</b></span></div>
-          <div class="jintBrand"><i aria-hidden="true"></i><b>JINT<span>.live</span></b><em>www.jint.live</em></div>
         </div>
         <div id="left">
           <div id="levelBox" class="glass"><div class="n" id="lvN">NIVEL 1</div><div class="t" id="lvT"></div>
